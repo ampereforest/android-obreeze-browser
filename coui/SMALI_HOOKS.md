@@ -81,6 +81,12 @@ against (`chromium-ChromePublic.apk-default-807807974`). Re-derive them for any 
 |---|---|---|
 | `Ltkf.a()I` (`TabBrowserControlsConstraintsHelper.getConstraints`) | forward `this.r` (`TabImpl`) and original constraint into `CouiBrowserUiEnhancer.adjustBrowserControlsConstraints(Object, int)` | Synchronizes Blink's `BrowserControlsState` to `HIDDEN (2)` whenever Echo-Music auto-hide hides the top address bar on a web tab (overriding Chromium's 3 s post-load `SHOWN` lock and `< 50%` scroll snap-back), paired with a pixel-locked `control_container.translationY >= (contentOffset - headerH)` clamp so a top blank white gap is structurally impossible. |
 
+## Round 20 (v9.3 follow-up) — seamless Hub transitions, native ColorOS 17 COUI tab-hold flyout & live top backdrop blur
+
+| Target | Patch | Why |
+|---|---|---|
+| `Lp8g.i(Llsc, Object, Z, I, I, Activity, Z)` (`TabOverflowMenuCoordinator.createAndShowMenu`) | after `Lvw6.g(null, v9, v2)` populates `Lfv8` `ModelList`, call `CouiBrowserUiEnhancer.tryShowCouiTabContextMenu(v15, p1, v9, v0, v11)` and early-return when `true` | Replaces Chromium's plain Material tab-card long-press popup (`TabGridContextMenuCoordinator` / `PinnedTabsContextMenuCoordinator`) with a native ColorOS 17 `COUIPopupListWindow`-spec touch-anchored frosted glass flyout with live RenderNode backdrop blur, 120 Hz COUI spring physics, and official Microsoft Fluent UI 24dp icons (`apps-add-in`, `star`, `edit`, `share-ios`, `desktop`, `pin`/`pin-off`, `speaker-mute`/`speaker-2`, `select-all-on`, `dismiss`). |
+
 ## Runtime notes (Java side)
 
 - The header glass is a dedicated, non-clickable child of `control_container`. It is appended last

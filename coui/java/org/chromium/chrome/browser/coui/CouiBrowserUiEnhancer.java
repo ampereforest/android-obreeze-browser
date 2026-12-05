@@ -134,6 +134,8 @@ public final class CouiBrowserUiEnhancer {
     private static final String NAV_TAG = "coui_liquid_glass_nav_bar";
     private static final String FLYOUT_TAG = "coui_glass_flyout_overlay";
     private static final String EXTENSION_QUICK_TAG = "coui_extension_quick_overlay";
+    private static final String TAB_CTX_FLYOUT_TAG = "coui_tab_ctx_flyout_overlay";
+    private static final String HUB_TOP_BLUR_TAG = "coui_hub_top_blur";
     private static final String SETTINGS_BACK_TAG = "coui_settings_back_btn";
     private static final String SETTINGS_TOP_BLUR_TAG = "coui_settings_top_blur";
     private static final String OVERSCROLL_TAG = "coui_overscroll_attached";
@@ -249,6 +251,21 @@ public final class CouiBrowserUiEnhancer {
     private static final int MENU_BOOKMARK_PAGE = 0x7f0101e2;
     private static final int MENU_DOWNLOAD_PAGE = 0x7f01043e;
     private static final int MENU_RELOAD = 0x7f010a7d;
+
+    // Round 20: Tab Switcher long-press context menu item IDs (from Ltnf.h())
+    private static final int TAB_MENU_ADD_NEW_GROUP = 0x7f0100b8;
+    private static final int TAB_MENU_ADD_GROUP = 0x7f0100ba;
+    private static final int TAB_MENU_ADD_TO_GROUP = 0x7f0100b5;
+    private static final int TAB_MENU_ADD_BOOKMARK = 0x7f0100b2;
+    private static final int TAB_MENU_EDIT_BOOKMARK = 0x7f010463;
+    private static final int TAB_MENU_SHARE = 0x7f010b94;
+    private static final int TAB_MENU_SEND_TO_DEVICE = 0x7f010b70;
+    private static final int TAB_MENU_PIN_TAB = 0x7f0109aa;
+    private static final int TAB_MENU_UNPIN_TAB = 0x7f010dd5;
+    private static final int TAB_MENU_MUTE_SITE = 0x7f010843;
+    private static final int TAB_MENU_UNMUTE_SITE = 0x7f010dd2;
+    private static final int TAB_MENU_SELECT_TAB = 0x7f010b59;
+    private static final int TAB_MENU_CLOSE_TAB = 0x7f0102d0;
 
     // Settings view resource IDs in TitaniumBrowser.apk
     private static final int ID_EDGE_TO_EDGE_BASE = 0x7f010461;
@@ -848,51 +865,110 @@ public final class CouiBrowserUiEnhancer {
     static void styleTabSwitcherColors(Activity activity, View tabHolder, boolean isDark) {
         if (activity == null || tabHolder == null) return;
         int canvasCol = isDark ? 0xFF000000 : 0xFFF0F1F3;
-        int[] canvasIds = {
-            ID_HUB_MAIN_CONTAINER,
+
+        // Round 20: Keep tabHolder paddingTop = 0 so HubContainerView (Lt47) stays at y = 0 and
+        // ShrinkExpandImageView aligns pixel-for-pixel with CompositorViewHolder during open/close!
+        if (tabHolder.getPaddingTop() != 0) {
+            tabHolder.setPadding(tabHolder.getPaddingLeft(), 0,
+                    tabHolder.getPaddingRight(), tabHolder.getPaddingBottom());
+        }
+        Drawable thBg = tabHolder.getBackground();
+        if (!(thBg instanceof ColorDrawable) || ((ColorDrawable) thBg).getColor() != canvasCol) {
+            tabHolder.setBackgroundColor(canvasCol);
+        }
+
+        // Base canvas color lives ONLY on hub_main_container; pane host, RecyclerView, and hub_toolbar
+        // stay transparent so tab cards scroll cleanly underneath the live blurred top header + search area!
+        View hubMain = tabHolder.findViewById(ID_HUB_MAIN_CONTAINER);
+        if (hubMain != null) {
+            hubMain.setBackgroundTintList(null);
+            Drawable bg = hubMain.getBackground();
+            if (!(bg instanceof ColorDrawable) || ((ColorDrawable) bg).getColor() != canvasCol) {
+                hubMain.setBackgroundColor(canvasCol);
+            }
+        }
+        int[] transparentIds = {
             ID_HUB_PANE_HOST_CONTAINER,
             ID_HUB_PANE_HOST,
             ID_HUB_TOOLBAR,
             ID_TAB_LIST_CONTAINER,
             ID_TAB_LIST_RECYCLER_VIEW
         };
-        for (int id : canvasIds) {
+        for (int id : transparentIds) {
             View v = tabHolder.findViewById(id);
             if (v != null) {
-                v.setBackgroundTintList(null);
-                Drawable bg = v.getBackground();
-                if (!(bg instanceof ColorDrawable) || ((ColorDrawable) bg).getColor() != canvasCol) {
-                    v.setBackgroundColor(canvasCol);
+                if (v.getBackgroundTintList() != null) v.setBackgroundTintList(null);
+                if (v.getBackground() != null) v.setBackground(null);
+            }
+        }
+
+        // Kill Chromium's hardcoded opaque white search_box_background (0x7f010b07, sibling of hub_toolbar!)
+        View sbBg = tabHolder.findViewById(ID_NTP_SEARCH_BOX_BG);
+        if (sbBg != null) {
+            if (sbBg.getVisibility() != View.GONE) sbBg.setVisibility(View.GONE);
+            if (sbBg.getAlpha() != 0f) sbBg.setAlpha(0f);
+            if (sbBg.getBackground() != null) sbBg.setBackground(null);
+        }
+
+        // Expand hub_pane_host_container to full screen height (y = 0) & hide its top Space placeholder
+        // so scrolling tab cards pass directly underneath '+' / switcher pill / 'Search your tabs'!
+        View paneHostCont = tabHolder.findViewById(ID_HUB_PANE_HOST_CONTAINER);
+        if (paneHostCont != null) {
+            ViewGroup.LayoutParams phLp = paneHostCont.getLayoutParams();
+            if (phLp instanceof ViewGroup.MarginLayoutParams) {
+                ViewGroup.MarginLayoutParams mlp = (ViewGroup.MarginLayoutParams) phLp;
+                if (mlp.topMargin != 0) {
+                    mlp.topMargin = 0;
+                    paneHostCont.setLayoutParams(mlp);
+                }
+            }
+            if (paneHostCont instanceof ViewGroup) {
+                ViewGroup phg = (ViewGroup) paneHostCont;
+                for (int i = 0; i < phg.getChildCount(); i++) {
+                    View c = phg.getChildAt(i);
+                    if (c instanceof android.widget.Space && c.getVisibility() != View.GONE) {
+                        c.setVisibility(View.GONE);
+                    }
                 }
             }
         }
 
+        int sb = sTopInsetPx > 0 ? sTopInsetPx : systemStatusBarHeight(activity);
+        if (sb <= 0) sb = dp(activity, 36);
+        int wantTop = Math.round(sb * 1.15f);
+
         View hubToolbar = tabHolder.findViewById(ID_HUB_TOOLBAR);
         if (hubToolbar instanceof ViewGroup) {
+            if (hubToolbar.getPaddingTop() != wantTop) {
+                hubToolbar.setPadding(hubToolbar.getPaddingLeft(), wantTop,
+                        hubToolbar.getPaddingRight(), hubToolbar.getPaddingBottom());
+            }
+            if (hubToolbar.getElevation() != 0f) hubToolbar.setElevation(0f);
+            if (hubToolbar.getTranslationZ() != 0f) hubToolbar.setTranslationZ(0f);
+            if (hubToolbar.getVisibility() == View.INVISIBLE) hubToolbar.setVisibility(View.VISIBLE);
+
+            // Clear wrapper elevation/bg so ShrinkExpandImageView always paints cleanly ON TOP during transitions
+            ViewParent tp = hubToolbar.getParent();
+            if (tp instanceof View && tp != hubMain) {
+                View wrapper = (View) tp;
+                if (wrapper.getBackground() != null) wrapper.setBackground(null);
+                if (wrapper.getElevation() != 0f) wrapper.setElevation(0f);
+                if (wrapper.getTranslationZ() != 0f) wrapper.setTranslationZ(0f);
+            }
+
             ViewGroup htg = (ViewGroup) hubToolbar;
             for (int i = 0; i < htg.getChildCount(); i++) {
                 View c = htg.getChildAt(i);
                 if (c instanceof ViewGroup && c.getId() == View.NO_ID) {
-                    c.setBackgroundTintList(null);
-                    Drawable bg = c.getBackground();
-                    if (bg != null && (!(bg instanceof ColorDrawable) || ((ColorDrawable) bg).getColor() != canvasCol)) {
-                        c.setBackgroundColor(canvasCol);
-                    }
-                }
-            }
-            // Clear the hardcoded @android:color/white search_box_background (0x7f010b07) inside hub_toolbar
-            View sbBg = hubToolbar.findViewById(ID_NTP_SEARCH_BOX_BG);
-            if (sbBg != null) {
-                sbBg.setBackgroundTintList(null);
-                Drawable bg = sbBg.getBackground();
-                if (!(bg instanceof ColorDrawable) || ((ColorDrawable) bg).getColor() != canvasCol) {
-                    sbBg.setBackgroundColor(canvasCol);
+                    if (c.getBackgroundTintList() != null) c.setBackgroundTintList(null);
+                    if (c.getBackground() != null) c.setBackground(null);
                 }
             }
 
+            // Ensure real-time progressive top backdrop blur sits inside hub_main_container right behind hubToolbarWrapper
+            ensureHubTopBlurView(activity, tabHolder, hubMain, paneHostCont, hubToolbar, isDark);
+
             // 1. Top-left '+' New Tab button (0x7f010d6d ChromeImageButton AND 0x7f010d6b Button inside 0x7f010d6c)
-            //    Round 17: Use tint-immune CouiHubNewTabBgDrawable + strip backgroundTintList immediately so
-            //    Chromium's Material You slate-blue tint NEVER flashes for even 1 frame on Tab Switcher open!
             View newTabWrap = hubToolbar.findViewById(ID_HUB_NEW_TAB_BUTTON_WRAP);
             if (newTabWrap != null) {
                 if (newTabWrap.getBackgroundTintList() != null) newTabWrap.setBackgroundTintList(null);
@@ -900,7 +976,7 @@ public final class CouiBrowserUiEnhancer {
                     newTabWrap.setBackground(null);
                 }
             }
-            int plusIconCol = isDark ? 0xE6FFFFFF : 0xFF191919;
+            int plusIconCol = isDark ? 0xF0FFFFFF : 0xFF191919;
             ColorStateList plusIconCsl = ColorStateList.valueOf(plusIconCol);
             View[] newTabBtns = {
                 hubToolbar.findViewById(ID_HUB_NEW_TAB_BUTTON),
@@ -911,26 +987,28 @@ public final class CouiBrowserUiEnhancer {
                 enforceHubNewTabButtonNeutral(activity, btn, isDark, plusIconCol, plusIconCsl);
             }
 
-            // 2. Top-center '[count | grid]' pane switcher pill (0x7f010950 + 0x7f01094f TabLayout)
+            // 2. Top-center '[count | grid]' pane switcher pill (translucent frosted glass track over top blur).
+            //    CRITICAL: Use colorFilter-immune CouiHubPillGradientDrawable so Chromium's l77.smali:284
+            //    PorterDuffColorFilter(0xFFEDEDF5, Mode.SRC) CANNOT wipe the entire toolbar_action_container
+            //    rect (which previously painted solid #EDEDF5 across x=0..1200 and erased the '+' button!).
             View switcherCard = hubToolbar.findViewById(ID_HUB_PANE_SWITCHER_CARD);
             View switcherTab = hubToolbar.findViewById(ID_HUB_PANE_SWITCHER);
-            int trackCol = isDark ? 0xFF1C1C1E : 0xFFE3E4E7;
-            int indCol = isDark ? 0xFF2C2C2E : 0xFFFFFFFF;
-            int iconCol = isDark ? 0xE6FFFFFF : 0xFF191919;
+            int indCol = isDark ? 0xE63A3A3E : 0xF0FFFFFF;
+            int iconCol = isDark ? 0xF0FFFFFF : 0xFF191919;
             ColorStateList iconCsl = ColorStateList.valueOf(iconCol);
             ColorStateList indCsl = ColorStateList.valueOf(indCol);
 
             View outerTrack = (switcherCard != null) ? switcherCard : switcherTab;
             if (outerTrack != null) {
-                String trackTag = "coui_hub_sw_" + (isDark ? "d" : "l");
                 outerTrack.setBackgroundTintList(null);
-                if (!trackTag.equals(outerTrack.getTag())) {
-                    GradientDrawable gd = new GradientDrawable();
-                    gd.setShape(GradientDrawable.RECTANGLE);
-                    gd.setCornerRadius(dpF(activity, 16f));
-                    gd.setColor(trackCol);
-                    outerTrack.setBackground(gd);
-                    outerTrack.setTag(trackTag);
+                Drawable curBg = outerTrack.getBackground();
+                if (curBg instanceof CouiHubPillGradientDrawable) {
+                    ((CouiHubPillGradientDrawable) curBg).setDarkMode(isDark);
+                } else {
+                    outerTrack.setBackground(new CouiHubPillGradientDrawable(
+                            activity, 16f, isDark,
+                            0xB6DCDEE4, 0x16000000,
+                            0xB6242428, 0x24FFFFFF, 0.65f));
                 }
             }
             if (switcherCard != null && switcherTab != null) {
@@ -962,16 +1040,16 @@ public final class CouiBrowserUiEnhancer {
                 }
             }
 
-            // 3. 'Search your tabs' pill (0x7f010b05 + 0x7f010b0d)
+            // 3. 'Search your tabs' pill — translucent frosted glass so blurred cards glow softly behind it
             View searchBox = hubToolbar.findViewById(ID_SEARCH_BOX);
             if (searchBox != null) {
                 searchBox.setBackgroundTintList(null);
-                styleCouiSearchBox(searchBox, isDark);
+                styleCouiHubSearchBox(searchBox, isDark);
                 View searchTv = searchBox.findViewById(ID_NTP_SEARCH_BOX_TEXT);
                 if (searchTv instanceof TextView) {
                     TextView tv = (TextView) searchTv;
-                    int hintCol = isDark ? 0x8AFFFFFF : 0xFF7F7F7F;
-                    tv.setTextColor(isDark ? 0xE6FFFFFF : 0xFF191919);
+                    int hintCol = isDark ? 0x99FFFFFF : 0xFF6B6E75;
+                    tv.setTextColor(isDark ? 0xF0FFFFFF : 0xFF191919);
                     tv.setHintTextColor(hintCol);
                 }
             }
@@ -983,20 +1061,362 @@ public final class CouiBrowserUiEnhancer {
             hideHairlinesRecursive((ViewGroup) tabHolder);
         }
 
-        // 4. Tab Grid Cards inside tab_list_recycler_view (0x7f010cb2) + cushioned COUI overscroll
+        // 4. Tab Grid Cards inside tab_list_recycler_view (0x7f010cb2): scroll-under clipToPadding=false + COUI overscroll
         View tabRv = tabHolder.findViewById(ID_TAB_LIST_RECYCLER_VIEW);
         if (tabRv instanceof ViewGroup) {
             ViewGroup rvg = (ViewGroup) tabRv;
+            syncHubRecyclerPadding(activity, rvg, hubToolbar, wantTop);
             rvg.setOverScrollMode(View.OVER_SCROLL_NEVER);
             attachCouiOverscroll(rvg);
             int count = rvg.getChildCount();
-            // First pass: check how many cards are detected as focused; if multiple cards exist,
-            // verify each card's focused vs unfocused state from Chromium's incoming tint/text luminance.
             for (int i = 0; i < count; i++) {
                 View cardItem = rvg.getChildAt(i);
                 if (cardItem != null && cardItem.getVisibility() == View.VISIBLE) {
                     styleTabGridCardItem(cardItem, isDark);
                 }
+            }
+        }
+    }
+
+    /**
+     * Round 20b: GradientDrawable subclass immune to Chromium's PorterDuff.Mode.SRC ColorFilter
+     * (l77.smali:284 on pane_switcher_card) and mutate()/setColor() (HubToolbarView.smali:458 on search_box).
+     * Preserves instanceof GradientDrawable so Chromium's check-cast never throws ClassCastException.
+     */
+    private static final class CouiHubPillGradientDrawable extends GradientDrawable {
+        private final Paint fillPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint strokePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final RectF rf = new RectF();
+        private final float radiusPx;
+        private final float strokePx;
+        private final int lightFill;
+        private final int lightStroke;
+        private final int darkFill;
+        private final int darkStroke;
+        private boolean isDark;
+
+        CouiHubPillGradientDrawable(Context ctx, float radiusDp, boolean isDark,
+                int lightFill, int lightStroke, int darkFill, int darkStroke, float strokeDp) {
+            this.radiusPx = dpF(ctx, radiusDp);
+            this.strokePx = Math.max(1f, dpF(ctx, strokeDp));
+            this.isDark = isDark;
+            this.lightFill = lightFill;
+            this.lightStroke = lightStroke;
+            this.darkFill = darkFill;
+            this.darkStroke = darkStroke;
+            fillPaint.setStyle(Paint.Style.FILL);
+            strokePaint.setStyle(Paint.Style.STROKE);
+            strokePaint.setStrokeWidth(strokePx);
+        }
+
+        void setDarkMode(boolean dark) {
+            if (this.isDark != dark) {
+                this.isDark = dark;
+                invalidateSelf();
+            }
+        }
+
+        @Override
+        public void draw(Canvas canvas) {
+            Rect b = getBounds();
+            if (b.width() <= 0 || b.height() <= 0) return;
+            float half = strokePx * 0.5f;
+            rf.set(b.left + half, b.top + half, b.right - half, b.bottom - half);
+            float r = Math.min(radiusPx, Math.min(rf.width(), rf.height()) * 0.5f);
+            fillPaint.setColor(isDark ? darkFill : lightFill);
+            strokePaint.setColor(isDark ? darkStroke : lightStroke);
+            canvas.drawRoundRect(rf, r, r, fillPaint);
+            canvas.drawRoundRect(rf, r, r, strokePaint);
+        }
+
+        @Override public Drawable mutate() { return this; }
+        @Override public void setColor(int argb) {}
+        @Override public void setColor(ColorStateList colorStateList) {}
+        @Override public void setColorFilter(ColorFilter cf) {}
+        @Override public void setTint(int tintColor) {}
+        @Override public void setTintList(ColorStateList tint) {}
+        @Override public int getOpacity() { return PixelFormat.TRANSLUCENT; }
+    }
+
+    private static void styleCouiHubSearchBox(View box, boolean dark) {
+        if (box == null) return;
+        Context ctx = box.getContext();
+        Drawable curBg = box.getBackground();
+        if (curBg instanceof CouiHubPillGradientDrawable) {
+            ((CouiHubPillGradientDrawable) curBg).setDarkMode(dark);
+        } else {
+            box.setBackground(new CouiHubPillGradientDrawable(
+                    ctx, 22f, dark,
+                    0xCCFFFFFF, 0x22000000,
+                    0xB8222226, 0x2AFFFFFF, 0.85f));
+        }
+        box.setElevation(0f);
+        box.setMinimumHeight(dp(ctx, 42));
+        if (box instanceof ViewGroup) {
+            ViewGroup vg = (ViewGroup) box;
+            for (int i = 0; i < vg.getChildCount(); i++) {
+                View c = vg.getChildAt(i);
+                if (c instanceof ImageView) {
+                    ((ImageView) c).setColorFilter(dark ? 0x99FFFFFF : 0xFF6B6E75, PorterDuff.Mode.SRC_IN);
+                } else if (c instanceof TextView) {
+                    TextView tv = (TextView) c;
+                    tv.setTextColor(dark ? 0x99FFFFFF : 0xFF6B6E75);
+                    tv.setHintTextColor(dark ? 0x99FFFFFF : 0xFF6B6E75);
+                    tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f);
+                    tv.setTypeface(Typeface.create("sans-serif", Typeface.NORMAL));
+                }
+            }
+        }
+    }
+
+    static void syncHubRecyclerPadding(Context ctx, ViewGroup rvg, View hubToolbar, int fallbackTopInset) {
+        if (rvg == null || ctx == null) return;
+        if (rvg.getClipToPadding()) rvg.setClipToPadding(false);
+        rvg.setClipChildren(false);
+        int hdrH = (hubToolbar != null && hubToolbar.getHeight() > dp(ctx, 80))
+                ? hubToolbar.getHeight() : (fallbackTopInset + dp(ctx, 114));
+        int wantTop = hdrH + dp(ctx, 4);
+        int wantBot = Math.max(rvg.getPaddingBottom(), dp(ctx, 96));
+        int curTop = rvg.getPaddingTop();
+        if (curTop != wantTop || rvg.getPaddingBottom() != wantBot) {
+            boolean wasUnpaddedAtTop = (curTop < dp(ctx, 40) && rvg.getChildCount() > 0
+                    && rvg.getChildAt(0) != null && rvg.getChildAt(0).getTop() < dp(ctx, 32));
+            rvg.setPadding(rvg.getPaddingLeft(), wantTop, rvg.getPaddingRight(), wantBot);
+            if (wasUnpaddedAtTop) {
+                try {
+                    Method scrollTo = rvg.getClass().getMethod("scrollToPosition", int.class);
+                    scrollTo.invoke(rvg, 0);
+                } catch (Throwable ignored) {}
+            }
+        }
+    }
+
+    private static CouiHubTopBlurView ensureHubTopBlurView(
+            Activity activity, View tabHolder, View hubMain, View paneHostCont, View hubToolbar, boolean isDark) {
+        if (!(hubMain instanceof ViewGroup) || hubToolbar == null) return null;
+        ViewGroup mainGroup = (ViewGroup) hubMain;
+        View existing = mainGroup.findViewWithTag(HUB_TOP_BLUR_TAG);
+        if (existing instanceof CouiHubTopBlurView) {
+            CouiHubTopBlurView bv = (CouiHubTopBlurView) existing;
+            bv.updateBindings(paneHostCont, hubToolbar, tabHolder, isDark);
+            return bv;
+        }
+        // Insert directly before hubToolbarWrapper inside hub_main_container so Z-order is:
+        //   hub_pane_host_container (cards) < CouiHubTopBlurView < hubToolbarWrapper < ShrinkExpandImageView!
+        View wrapper = hubToolbar;
+        while (wrapper.getParent() instanceof View && wrapper.getParent() != mainGroup) {
+            wrapper = (View) wrapper.getParent();
+        }
+        int insertIdx = mainGroup.indexOfChild(wrapper);
+        if (insertIdx < 0) insertIdx = mainGroup.getChildCount();
+        CouiHubTopBlurView bv = new CouiHubTopBlurView(activity, paneHostCont, hubToolbar, tabHolder, isDark);
+        bv.setTag(HUB_TOP_BLUR_TAG);
+        int sb = sTopInsetPx > 0 ? sTopInsetPx : systemStatusBarHeight(activity);
+        int initH = hubToolbar.getHeight() > dp(activity, 80)
+                ? (hubToolbar.getHeight() + dp(activity, 26))
+                : (Math.round(sb * 1.15f) + dp(activity, 140));
+        FrameLayout.LayoutParams blp = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, initH, Gravity.TOP);
+        mainGroup.addView(bv, insertIdx, blp);
+        return bv;
+    }
+
+    /**
+     * Round 20: Real-time hardware RenderNode backdrop blur behind the Tab Switcher top header
+     * ('+' New Tab button, switcher pill, and 'Search your tabs' bar).
+     * Records ONLY hub_pane_host_container (scrolling card grid) -> 14dp Gaussian blur + vibrancy
+     * ColorMatrix + AGSL smoothstep bottom alpha feather + balanced translucent scrim so colorful
+     * tab cards visibly blur gliding underneath the top search area with zero hard seam.
+     */
+    public static final class CouiHubTopBlurView extends View {
+        private static final float SCALE = 0.5f;
+        private View sourceView;
+        private View hubToolbarView;
+        private View tabHolderView;
+        private boolean isDark;
+        private final RenderNode backdropNode = (Build.VERSION.SDK_INT >= 31)
+                ? new RenderNode("coui-hub-top-blur") : null;
+        private final Paint scrimPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final int[] srcLoc = new int[2];
+        private final int[] myLoc = new int[2];
+        private boolean isRecording = false;
+        private boolean effectFailed = false;
+        private int lastEffectW = -1;
+        private int lastEffectH = -1;
+        private boolean lastEffectDark = false;
+        private int lastScrimH = -1;
+        private boolean lastScrimDark = false;
+        private LinearGradient cachedScrim = null;
+
+        private final View.OnLayoutChangeListener toolbarLayoutListener = new View.OnLayoutChangeListener() {
+            @Override
+            public void onLayoutChange(View v, int l, int t, int r, int b, int ol, int ot, int orr, int ob) {
+                syncGeometry();
+            }
+        };
+
+        public CouiHubTopBlurView(Context ctx, View sourceView, View hubToolbarView, View tabHolderView, boolean isDark) {
+            super(ctx);
+            this.sourceView = sourceView;
+            this.hubToolbarView = hubToolbarView;
+            this.tabHolderView = tabHolderView;
+            this.isDark = isDark;
+            setClickable(false);
+            setFocusable(false);
+            setElevation(0f);
+            setTranslationZ(0f);
+        }
+
+        void updateBindings(View sourceView, View hubToolbarView, View tabHolderView, boolean dark) {
+            if (this.hubToolbarView != hubToolbarView) {
+                if (this.hubToolbarView != null) {
+                    this.hubToolbarView.removeOnLayoutChangeListener(toolbarLayoutListener);
+                }
+                this.hubToolbarView = hubToolbarView;
+                if (isAttachedToWindow() && this.hubToolbarView != null) {
+                    this.hubToolbarView.addOnLayoutChangeListener(toolbarLayoutListener);
+                }
+            }
+            this.sourceView = sourceView;
+            this.tabHolderView = tabHolderView;
+            if (this.isDark != dark) {
+                this.isDark = dark;
+                lastEffectH = -1;
+                lastScrimH = -1;
+                invalidate();
+            }
+            syncGeometry();
+        }
+
+        void syncGeometry() {
+            Context ctx = getContext();
+            int sb = sTopInsetPx > 0 ? sTopInsetPx : systemStatusBarHeight(ctx);
+            if (sb <= 0) sb = dp(ctx, 36);
+            int wantTop = Math.round(sb * 1.15f);
+            int barH = (hubToolbarView != null && hubToolbarView.getHeight() > dp(ctx, 80))
+                    ? hubToolbarView.getHeight() : (wantTop + dp(ctx, 114));
+            int targetH = barH + dp(ctx, 26);
+            ViewGroup.LayoutParams lp = getLayoutParams();
+            if (lp != null && lp.height != targetH) {
+                lp.height = targetH;
+                setLayoutParams(lp);
+            }
+            if (tabHolderView != null) {
+                View tabRv = tabHolderView.findViewById(ID_TAB_LIST_RECYCLER_VIEW);
+                if (tabRv instanceof ViewGroup) {
+                    syncHubRecyclerPadding(ctx, (ViewGroup) tabRv, hubToolbarView, wantTop);
+                }
+            }
+        }
+
+        @Override
+        protected void onAttachedToWindow() {
+            super.onAttachedToWindow();
+            if (hubToolbarView != null) {
+                hubToolbarView.addOnLayoutChangeListener(toolbarLayoutListener);
+            }
+            syncGeometry();
+        }
+
+        @Override
+        protected void onDetachedFromWindow() {
+            if (hubToolbarView != null) {
+                hubToolbarView.removeOnLayoutChangeListener(toolbarLayoutListener);
+            }
+            super.onDetachedFromWindow();
+        }
+
+        void refreshBackdrop() {
+            if (effectFailed || Build.VERSION.SDK_INT < 31 || backdropNode == null
+                    || isRecording || !isShown() || sourceView == null || !sourceView.isShown()) {
+                return;
+            }
+            int w = getWidth();
+            int h = getHeight();
+            if (w <= 0 || h <= 0) return;
+
+            int rw = Math.max(1, Math.round(w * SCALE));
+            int rh = Math.max(1, Math.round(h * SCALE));
+            isRecording = true;
+            try {
+                sourceView.getLocationInWindow(srcLoc);
+                getLocationInWindow(myLoc);
+                backdropNode.setPosition(0, 0, rw, rh);
+                Canvas rec = backdropNode.beginRecording(rw, rh);
+                try {
+                    rec.drawColor(isDark ? 0xFF000000 : 0xFFF0F1F3);
+                    rec.scale(SCALE, SCALE);
+                    rec.translate(srcLoc[0] - myLoc[0], srcLoc[1] - myLoc[1]);
+                    sourceView.draw(rec);
+                } finally {
+                    backdropNode.endRecording();
+                }
+
+                if (rw != lastEffectW || rh != lastEffectH || isDark != lastEffectDark) {
+                    float blurPx = dpF(getContext(), 13f) * SCALE;
+                    RenderEffect blur = RenderEffect.createBlurEffect(blurPx, blurPx, Shader.TileMode.CLAMP);
+                    RenderEffect eff = RenderEffect.createColorFilterEffect(
+                            CouiLiquidGlassNavBar.createVibrancyColorFilter(isDark), blur);
+                    if (Build.VERSION.SDK_INT >= 33) {
+                        try {
+                            RuntimeShader feather = new RuntimeShader(CouiTopProgressiveBlurView.FEATHER_AGSL);
+                            feather.setFloatUniform("uHeight", (float) rh);
+                            feather.setFloatUniform("uFadeStart", rh * 0.68f);
+                            eff = RenderEffect.createChainEffect(
+                                    RenderEffect.createRuntimeShaderEffect(feather, "content"), eff);
+                        } catch (Throwable ignored) {}
+                    }
+                    backdropNode.setRenderEffect(eff);
+                    lastEffectW = rw;
+                    lastEffectH = rh;
+                    lastEffectDark = isDark;
+                }
+                invalidate();
+            } catch (Throwable t) {
+                effectFailed = true;
+                Log.w(TAG, "CouiHubTopBlurView refreshBackdrop failed", t);
+            } finally {
+                isRecording = false;
+            }
+        }
+
+        @Override
+        protected void onDraw(Canvas canvas) {
+            super.onDraw(canvas);
+            int w = getWidth();
+            int h = getHeight();
+            if (w <= 0 || h <= 0) return;
+
+            boolean hasBlur = !effectFailed && Build.VERSION.SDK_INT >= 31 && backdropNode != null
+                    && canvas.isHardwareAccelerated() && backdropNode.hasDisplayList();
+            if (hasBlur) {
+                canvas.save();
+                canvas.scale(1f / SCALE, 1f / SCALE);
+                canvas.drawRenderNode(backdropNode);
+                canvas.restore();
+            }
+
+            if (hasBlur) {
+                if (h != lastScrimH || isDark != lastScrimDark || cachedScrim == null) {
+                    lastScrimH = h;
+                    lastScrimDark = isDark;
+                    int[] cols = isDark
+                            ? new int[]{0xA6000000, 0x6A000000, 0x26000000, 0x00000000}
+                            : new int[]{0x96F0F1F3, 0x5EF0F1F3, 0x24F0F1F3, 0x00F0F1F3};
+                    float[] stops = new float[]{0.0f, 0.54f, 0.84f, 1.0f};
+                    cachedScrim = new LinearGradient(0f, 0f, 0f, h, cols, stops, Shader.TileMode.CLAMP);
+                }
+                scrimPaint.setShader(cachedScrim);
+                canvas.drawRect(0f, 0f, w, h, scrimPaint);
+            } else {
+                // Frame-0 pre-record fallback: smooth frosted canvas gradient so scrolled cards never
+                // flash unblurred behind the status bar on shrink frame 0 before RenderNode records!
+                int[] fbCols = isDark
+                        ? new int[]{0xEC000000, 0xD0000000, 0x5C000000, 0x00000000}
+                        : new int[]{0xECF0F1F3, 0xD0F0F1F3, 0x5CF0F1F3, 0x00F0F1F3};
+                float[] fbStops = new float[]{0.0f, 0.56f, 0.86f, 1.0f};
+                scrimPaint.setShader(new LinearGradient(0f, 0f, 0f, h, fbCols, fbStops, Shader.TileMode.CLAMP));
+                canvas.drawRect(0f, 0f, w, h, scrimPaint);
             }
         }
     }
@@ -1059,8 +1479,8 @@ public final class CouiBrowserUiEnhancer {
             if (b.width() <= 0 || b.height() <= 0) return;
             float half = strokePx * 0.5f;
             rf.set(b.left + half, b.top + half, b.right - half, b.bottom - half);
-            fillPaint.setColor(isDark ? 0xFF1C1C1E : 0xFFFFFFFF);
-            strokePaint.setColor(isDark ? 0x1AFFFFFF : 0x12000000);
+            fillPaint.setColor(isDark ? 0xBC1C1C1E : 0xCCFFFFFF);
+            strokePaint.setColor(isDark ? 0x24FFFFFF : 0x16000000);
             canvas.drawRoundRect(rf, radiusPx, radiusPx, fillPaint);
             canvas.drawRoundRect(rf, radiusPx, radiusPx, strokePaint);
         }
@@ -1132,19 +1552,49 @@ public final class CouiBrowserUiEnhancer {
         if (!(thBg instanceof ColorDrawable) || ((ColorDrawable) thBg).getColor() != wantBg) {
             tabHolder.setBackgroundColor(wantBg);
         }
+        // Round 20: tabHolder MUST stay at paddingTop = 0 so HubContainerView aligns 1:1 with CompositorViewHolder!
+        if (tabHolder.getPaddingTop() != 0) {
+            tabHolder.setPadding(tabHolder.getPaddingLeft(), 0,
+                    tabHolder.getPaddingRight(), tabHolder.getPaddingBottom());
+        }
+        // Kill Lo67-driven opaque search_box_background (0x7f010b07) on EVERY frame so it can never flash white!
+        View sbBg = tabHolder.findViewById(ID_NTP_SEARCH_BOX_BG);
+        if (sbBg != null) {
+            if (sbBg.getVisibility() != View.GONE) sbBg.setVisibility(View.GONE);
+            if (sbBg.getAlpha() != 0f) sbBg.setAlpha(0f);
+            if (sbBg.getBackground() != null) sbBg.setBackground(null);
+        }
+        // Keep hub_pane_host_container at topMargin = 0 so tab cards slide smoothly behind top blur
+        View paneHostCont = tabHolder.findViewById(ID_HUB_PANE_HOST_CONTAINER);
+        if (paneHostCont != null) {
+            if (paneHostCont.getBackground() != null) paneHostCont.setBackground(null);
+            ViewGroup.LayoutParams phLp = paneHostCont.getLayoutParams();
+            if (phLp instanceof ViewGroup.MarginLayoutParams && ((ViewGroup.MarginLayoutParams) phLp).topMargin != 0) {
+                ((ViewGroup.MarginLayoutParams) phLp).topMargin = 0;
+                paneHostCont.setLayoutParams(phLp);
+            }
+        }
         int sb = sTopInsetPx > 0 ? sTopInsetPx : systemStatusBarHeight(activity);
         if (sb <= 0) sb = dp(activity, 36);
-        int wantTop = Math.round(sb * 1.30f);
-        if (tabHolder.getPaddingTop() != wantTop) {
-            tabHolder.setPadding(tabHolder.getPaddingLeft(), wantTop,
-                    tabHolder.getPaddingRight(), tabHolder.getPaddingBottom());
-            if (tabHolder instanceof ViewGroup) ((ViewGroup) tabHolder).setClipToPadding(false);
-        }
+        int wantTop = Math.round(sb * 1.15f);
+
         View hubToolbar = tabHolder.findViewById(ID_HUB_TOOLBAR);
         if (hubToolbar != null) {
             boolean needsFullStyle = false;
-            Drawable hbg = hubToolbar.getBackground();
-            if (!(hbg instanceof ColorDrawable) || ((ColorDrawable) hbg).getColor() != wantBg) {
+            if (hubToolbar.getPaddingTop() != wantTop) {
+                hubToolbar.setPadding(hubToolbar.getPaddingLeft(), wantTop,
+                        hubToolbar.getPaddingRight(), hubToolbar.getPaddingBottom());
+                needsFullStyle = true;
+            }
+            if (hubToolbar.getBackground() != null) {
+                hubToolbar.setBackground(null);
+                needsFullStyle = true;
+            }
+            if (hubToolbar.getElevation() != 0f) hubToolbar.setElevation(0f);
+            if (hubToolbar.getTranslationZ() != 0f) hubToolbar.setTranslationZ(0f);
+
+            View hubMain = tabHolder.findViewById(ID_HUB_MAIN_CONTAINER);
+            if (hubMain != null && hubMain.findViewWithTag(HUB_TOP_BLUR_TAG) == null) {
                 needsFullStyle = true;
             }
             View wrap = hubToolbar.findViewById(ID_HUB_NEW_TAB_BUTTON_WRAP);
@@ -1152,7 +1602,7 @@ public final class CouiBrowserUiEnhancer {
                 wrap.setBackgroundTintList(null);
                 wrap.setBackground(null);
             }
-            int plusIconCol = isDark ? 0xE6FFFFFF : 0xFF191919;
+            int plusIconCol = isDark ? 0xF0FFFFFF : 0xFF191919;
             ColorStateList plusIconCsl = ColorStateList.valueOf(plusIconCol);
             View b1 = hubToolbar.findViewById(ID_HUB_NEW_TAB_BUTTON);
             View b2 = hubToolbar.findViewById(ID_HUB_NEW_TAB_TEXT_BTN);
@@ -1164,6 +1614,15 @@ public final class CouiBrowserUiEnhancer {
                 enforceHubNewTabButtonNeutral(activity, b2, isDark, plusIconCol, plusIconCsl);
                 needsFullStyle = true;
             }
+            // Guard pane_switcher_card & search_box BEFORE frame 0 against Chromium's PorterDuff.Mode.SRC!
+            View swCard = hubToolbar.findViewById(ID_HUB_PANE_SWITCHER_CARD);
+            if (swCard != null && !(swCard.getBackground() instanceof CouiHubPillGradientDrawable)) {
+                needsFullStyle = true;
+            }
+            View sBox = hubToolbar.findViewById(ID_SEARCH_BOX);
+            if (sBox != null && !(sBox.getBackground() instanceof CouiHubPillGradientDrawable)) {
+                needsFullStyle = true;
+            }
             if (needsFullStyle) {
                 styleTabSwitcherColors(activity, tabHolder, isDark);
                 return;
@@ -1173,6 +1632,8 @@ public final class CouiBrowserUiEnhancer {
         View tabRv = tabHolder.findViewById(ID_TAB_LIST_RECYCLER_VIEW);
         if (tabRv instanceof ViewGroup) {
             ViewGroup rvg = (ViewGroup) tabRv;
+            if (rvg.getBackground() != null) rvg.setBackground(null);
+            syncHubRecyclerPadding(activity, rvg, hubToolbar, wantTop);
             int n = rvg.getChildCount();
             for (int i = 0; i < n; i++) {
                 View item = rvg.getChildAt(i);
@@ -5616,7 +6077,7 @@ public final class CouiBrowserUiEnhancer {
      */
     public static final class CouiTopProgressiveBlurView extends View {
         private static final float SCALE = 0.5f;
-        private static final String FEATHER_AGSL =
+        static final String FEATHER_AGSL =
                 "uniform shader content;\n"
                 + "uniform float uHeight;\n"
                 + "uniform float uFadeStart;\n"
@@ -7115,6 +7576,7 @@ public final class CouiBrowserUiEnhancer {
         private final AccessoryCircleView rightCircleView;
         private CouiGlassFlyoutOverlay flyoutOverlay;
         private CouiExtensionQuickOverlay extensionQuickOverlay;
+        private CouiTabContextFlyoutOverlay tabContextFlyoutOverlay;
         private int selectedCenterIndex = 1; // Default active item: Home
         private boolean isDark;
         private boolean hiddenByIme = false;
@@ -7134,6 +7596,10 @@ public final class CouiBrowserUiEnhancer {
         private boolean lastFullscreenState = false;
         private boolean lastFlyoutOpen = false;
         private boolean lastExtQuickOpen = false;
+        private boolean lastTabCtxOpen = false;
+        private float lastTouchRawX = -1f;
+        private float lastTouchRawY = -1f;
+        private long lastTouchRawMs = 0L;
         private final Runnable mediaBlurRecheckRunnable = new Runnable() {
             @Override
             public void run() {
@@ -7154,8 +7620,6 @@ public final class CouiBrowserUiEnhancer {
         private final Path pieceClipPath = new Path();
         private boolean inTabSwitcher = false;
         private boolean inNtp = false;
-        private float lastHubToolbarAlpha = 0f;
-        private boolean hubToolbarDismissed = false;
         private View activeBackdropSource = null;
         private boolean isRecordingViewBackdrop = false;
         private boolean viewBackdropValid = false;
@@ -7221,7 +7685,7 @@ public final class CouiBrowserUiEnhancer {
             return false;
         }
 
-        private static ColorMatrixColorFilter createVibrancyColorFilter(boolean dark) {
+        static ColorMatrixColorFilter createVibrancyColorFilter(boolean dark) {
             // Kyant0/AndroidLiquidGlass ColorControls matrix: saturation=1.40x, luminance lift=+0.13 (light) / +0.04 (dark)
             float sat = dark ? 1.32f : 1.42f;
             float contrast = dark ? 1.04f : 1.03f;
@@ -7320,6 +7784,9 @@ public final class CouiBrowserUiEnhancer {
                 if (extensionQuickOverlay != null && extensionQuickOverlay.isOpen()) {
                     extensionQuickOverlay.dismiss();
                 }
+                if (tabContextFlyoutOverlay != null && tabContextFlyoutOverlay.isOpen()) {
+                    tabContextFlyoutOverlay.dismiss();
+                }
                 setVisibility(View.GONE);
             } else {
                 setVisibility(View.VISIBLE);
@@ -7387,6 +7854,18 @@ public final class CouiBrowserUiEnhancer {
                 }
                 if (extensionQuickOverlay != null && (extensionQuickOverlay.isOpen() || extensionQuickOverlay.isAnimating())) {
                     extensionQuickOverlay.invalidateCircle();
+                }
+                if (tabContextFlyoutOverlay != null && (tabContextFlyoutOverlay.isOpen() || tabContextFlyoutOverlay.isAnimating())) {
+                    tabContextFlyoutOverlay.invalidateCard();
+                }
+                if (inTabSwitcher && cachedTabHolder != null) {
+                    View hubMain = cachedTabHolder.findViewById(ID_HUB_MAIN_CONTAINER);
+                    if (hubMain != null) {
+                        View bv = hubMain.findViewWithTag(HUB_TOP_BLUR_TAG);
+                        if (bv instanceof CouiHubTopBlurView) {
+                            ((CouiHubTopBlurView) bv).refreshBackdrop();
+                        }
+                    }
                 }
             } catch (Throwable t) {
                 viewBackdropValid = false;
@@ -7743,6 +8222,11 @@ public final class CouiBrowserUiEnhancer {
             int action = ev.getActionMasked();
             float rx = ev.getRawX();
             float ry = ev.getRawY();
+            if (action == MotionEvent.ACTION_DOWN || action == MotionEvent.ACTION_MOVE) {
+                lastTouchRawX = rx;
+                lastTouchRawY = ry;
+                lastTouchRawMs = now;
+            }
             if (isInViewBackdropMode()) {
                 viewBackdropDirty = true;
             }
@@ -7760,6 +8244,7 @@ public final class CouiBrowserUiEnhancer {
                 boolean onChromeUi = isPointInsideView(this, rx, ry)
                         || (flyoutOverlay != null && flyoutOverlay.isOpen())
                         || (extensionQuickOverlay != null && extensionQuickOverlay.isOpen())
+                        || (tabContextFlyoutOverlay != null && tabContextFlyoutOverlay.isOpen())
                         || isPointInsideView(cachedControlContainer, rx, ry)
                         || shouldForceShowBars(decor);
                 touchIgnoreGesture = onChromeUi;
@@ -7866,6 +8351,7 @@ public final class CouiBrowserUiEnhancer {
             if (decor == null) return true;
             if (flyoutOverlay != null && flyoutOverlay.isOpen()) return true;
             if (extensionQuickOverlay != null && extensionQuickOverlay.isOpen()) return true;
+            if (tabContextFlyoutOverlay != null && tabContextFlyoutOverlay.isOpen()) return true;
             View tabHolder = (cachedTabHolder != null && cachedTabHolder.isAttachedToWindow())
                     ? cachedTabHolder : decor.findViewById(ID_TAB_SWITCHER_HOLDER);
             if (tabHolder != null && tabHolder.getVisibility() == View.VISIBLE
@@ -8101,24 +8587,19 @@ public final class CouiBrowserUiEnhancer {
                         enforceTabSwitcherNoBlueFast(activity, tabHolder, isDark);
                         View hubToolbar = tabHolder.findViewById(ID_HUB_TOOLBAR);
                         if (hubToolbar != null) {
+                            if (hubToolbar.getVisibility() == View.INVISIBLE) {
+                                hubToolbar.setVisibility(View.VISIBLE);
+                            }
                             View hubMain = tabHolder.findViewById(ID_HUB_MAIN_CONTAINER);
-                            float effA = Math.min(tabHolder.getAlpha(), hubToolbar.getAlpha());
-                            if (hubMain != null) effA = Math.min(effA, hubMain.getAlpha());
-                            if (!inTabSwitcher) {
-                                // Fresh entry into Tab Switcher
-                                hubToolbarDismissed = false;
-                                lastHubToolbarAlpha = effA;
-                            }
-                            if (effA < lastHubToolbarAlpha - 0.015f && effA < 0.96f) {
-                                // Hub is dismissing -> hide hub_toolbar immediately before tab thumbnail reaches top
-                                hubToolbarDismissed = true;
-                            } else if (effA >= 0.98f) {
-                                hubToolbarDismissed = false;
-                            }
-                            lastHubToolbarAlpha = effA;
-                            int wantVis = (hubToolbarDismissed || effA < 0.50f) ? View.INVISIBLE : View.VISIBLE;
-                            if (hubToolbar.getVisibility() != wantVis) {
-                                hubToolbar.setVisibility(wantVis);
+                            if (hubMain != null) {
+                                View bv = hubMain.findViewWithTag(HUB_TOP_BLUR_TAG);
+                                if (bv != null) {
+                                    // Keep CouiHubTopBlurView at full alpha while Hub is visible (below ShrinkExpandImageView)
+                                    // so scrolled tab cards NEVER flash unblurred behind the status bar on shrink/expand frame 0!
+                                    if (bv.getAlpha() != 1f) {
+                                        bv.setAlpha(1f);
+                                    }
+                                }
                             }
                         }
                     }
@@ -8131,10 +8612,11 @@ public final class CouiBrowserUiEnhancer {
                             lastViewScrollHash = 0;
                             styleTabSwitcherColors(activity, tabHolder, isDark);
                         } else {
-                            hubToolbarDismissed = false;
-                            lastHubToolbarAlpha = 0f;
                             viewBackdropValid = false;
                             viewBackdropDirty = true;
+                            if (tabContextFlyoutOverlay != null && tabContextFlyoutOverlay.isOpen()) {
+                                tabContextFlyoutOverlay.dismiss();
+                            }
                             if (selectedCenterIndex == 2) selectedCenterIndex = 1; // Return to Home
                         }
                         leftCircleView.invalidate();
@@ -8142,6 +8624,7 @@ public final class CouiBrowserUiEnhancer {
                         rightCircleView.invalidate();
                         if (flyoutOverlay != null) flyoutOverlay.invalidateCard();
                         if (extensionQuickOverlay != null) extensionQuickOverlay.invalidateCircle();
+                        if (tabContextFlyoutOverlay != null) tabContextFlyoutOverlay.invalidateCard();
                     }
 
                     // Detect New Tab Page (NTP) so BOTH bottom nav bar & flyout menu get real vibrant frosted glass blur on NTP!
@@ -8159,7 +8642,11 @@ public final class CouiBrowserUiEnhancer {
                         if (flyoutOverlay != null) flyoutOverlay.invalidateCard();
                         if (extensionQuickOverlay != null) extensionQuickOverlay.invalidateCircle();
                     }
-                    activeBackdropSource = inTabSwitcher ? tabHolder : (inNtp ? ntpContainer : null);
+                    View hubPaneHostCont = (inTabSwitcher && tabHolder != null)
+                            ? tabHolder.findViewById(ID_HUB_PANE_HOST_CONTAINER) : null;
+                    activeBackdropSource = inTabSwitcher
+                            ? (hubPaneHostCont != null ? hubPaneHostCont : tabHolder)
+                            : (inNtp ? ntpContainer : null);
 
                     boolean isFullscreen = false;
                     if (Build.VERSION.SDK_INT >= 30) {
@@ -8220,7 +8707,17 @@ public final class CouiBrowserUiEnhancer {
                         }
                         stateChanged = true;
                     }
-                    boolean anyOverlayOpen = flyoutOpen || extQuickOpen;
+                    boolean tabCtxOpen = (tabContextFlyoutOverlay != null
+                            && (tabContextFlyoutOverlay.isOpen() || tabContextFlyoutOverlay.isAnimating()));
+                    if (tabCtxOpen != lastTabCtxOpen) {
+                        lastTabCtxOpen = tabCtxOpen;
+                        if (tabCtxOpen) {
+                            lastUserInteractionMs = now;
+                            if (isInViewBackdropMode()) viewBackdropDirty = true;
+                        }
+                        stateChanged = true;
+                    }
+                    boolean anyOverlayOpen = flyoutOpen || extQuickOpen || tabCtxOpen;
 
                     if (stateChanged || (now - lastVideoCheckMs >= 350L)) {
                         lastVideoCheckMs = now;
@@ -8456,7 +8953,45 @@ public final class CouiBrowserUiEnhancer {
                 if (extensionQuickOverlay != null) {
                     extensionQuickOverlay.updateTheme(isDark);
                 }
+                if (tabContextFlyoutOverlay != null) {
+                    tabContextFlyoutOverlay.updateTheme(isDark);
+                }
             }
+        }
+
+        float getLastTouchRawX() {
+            return (SystemClock.uptimeMillis() - lastTouchRawMs < 3500L) ? lastTouchRawX : -1f;
+        }
+
+        float getLastTouchRawY() {
+            return (SystemClock.uptimeMillis() - lastTouchRawMs < 3500L) ? lastTouchRawY : -1f;
+        }
+
+        int getNavBarReservedBottomPx() {
+            return currentBottomPadPx + dp(activity, 58 + 14);
+        }
+
+        CouiTabContextFlyoutOverlay ensureTabContextFlyoutOverlay() {
+            ViewGroup content = activity.findViewById(android.R.id.content);
+            if (content == null) return null;
+            if (tabContextFlyoutOverlay == null) {
+                View existing = content.findViewWithTag(TAB_CTX_FLYOUT_TAG);
+                if (existing instanceof CouiTabContextFlyoutOverlay) {
+                    tabContextFlyoutOverlay = (CouiTabContextFlyoutOverlay) existing;
+                    tabContextFlyoutOverlay.setNavBar(this);
+                } else {
+                    tabContextFlyoutOverlay = new CouiTabContextFlyoutOverlay(activity, isDark, this);
+                    tabContextFlyoutOverlay.setTag(TAB_CTX_FLYOUT_TAG);
+                    content.addView(tabContextFlyoutOverlay, new FrameLayout.LayoutParams(
+                            ViewGroup.LayoutParams.MATCH_PARENT,
+                            ViewGroup.LayoutParams.MATCH_PARENT));
+                }
+            } else {
+                tabContextFlyoutOverlay.setNavBar(this);
+            }
+            tabContextFlyoutOverlay.updateTheme(isDark);
+            tabContextFlyoutOverlay.bringToFront();
+            return tabContextFlyoutOverlay;
         }
 
         private CouiExtensionQuickOverlay ensureExtensionQuickOverlay() {
@@ -8524,6 +9059,9 @@ public final class CouiBrowserUiEnhancer {
                 }
                 if (extensionQuickOverlay != null && extensionQuickOverlay.isOpen()) {
                     extensionQuickOverlay.dismiss();
+                }
+                if (tabContextFlyoutOverlay != null && tabContextFlyoutOverlay.isOpen()) {
+                    tabContextFlyoutOverlay.dismiss();
                 }
                 switch (action) {
                     case ACTION_BACK:
@@ -10337,6 +10875,816 @@ public final class CouiBrowserUiEnhancer {
                         return true;
                 }
                 return super.onTouchEvent(event);
+            }
+        }
+    }
+
+    // =========================================================================
+    // ROUND 20: Native ColorOS 17 COUI Tab-Hold Flyout + Official Fluent Icons
+    // =========================================================================
+
+    private static volatile boolean sTabCtxReflectInit = false;
+    private static Object sKeyTitleId;
+    private static Object sKeyTitle;
+    private static Object sKeyMenuId;
+    private static Object sKeyClick;
+    private static Object sKeyEnabled;
+    private static Method sPmGetAllSet;
+    private static Method sPmGetInt;
+    private static Method sPmGetObj;
+    private static Method sPmGetBool;
+
+    private static void initTabCtxReflect(ClassLoader cl) {
+        if (sTabCtxReflectInit || cl == null) return;
+        synchronized (CouiBrowserUiEnhancer.class) {
+            if (sTabCtxReflectInit) return;
+            try {
+                Class<?> wj8 = Class.forName("wj8", false, cl);
+                sKeyTitleId = wj8.getField("a").get(null);
+                sKeyTitle = wj8.getField("b").get(null);
+                sKeyMenuId = wj8.getField("o").get(null);
+                sKeyClick = wj8.getField("p").get(null);
+                sKeyEnabled = wj8.getField("u").get(null);
+
+                Class<?> pmCls = Class.forName("org.chromium.ui.modelutil.PropertyModel", false, cl);
+                Class<?> decCls = Class.forName("dec", false, cl);
+                sPmGetAllSet = pmCls.getMethod("j");
+                sPmGetInt = pmCls.getMethod("e", decCls);
+                sPmGetObj = pmCls.getMethod("h", decCls);
+                sPmGetBool = pmCls.getMethod("i", decCls);
+                sTabCtxReflectInit = true;
+            } catch (Throwable t) {
+                Log.w(TAG, "initTabCtxReflect failed", t);
+            }
+        }
+    }
+
+    private static Field findFieldHierarchy(Class<?> cls, String name) {
+        Class<?> c = cls;
+        while (c != null && c != Object.class) {
+            try {
+                Field f = c.getDeclaredField(name);
+                f.setAccessible(true);
+                return f;
+            } catch (NoSuchFieldException ignored) {}
+            c = c.getSuperclass();
+        }
+        return null;
+    }
+
+    private static int mapTabContextFluentIcon(int menuId, String label) {
+        switch (menuId) {
+            case TAB_MENU_ADD_NEW_GROUP:
+            case TAB_MENU_ADD_GROUP:
+            case TAB_MENU_ADD_TO_GROUP:
+                return FluentIcons.GROUP_ADD;
+            case TAB_MENU_ADD_BOOKMARK:
+                return FluentIcons.BOOKMARK_STAR;
+            case TAB_MENU_EDIT_BOOKMARK:
+                return FluentIcons.EDIT;
+            case TAB_MENU_SHARE:
+                return FluentIcons.SHARE;
+            case TAB_MENU_SEND_TO_DEVICE:
+                return FluentIcons.DESKTOP_SITE;
+            case TAB_MENU_PIN_TAB:
+                return FluentIcons.PIN;
+            case TAB_MENU_UNPIN_TAB:
+                return FluentIcons.PIN_OFF;
+            case TAB_MENU_MUTE_SITE:
+                return FluentIcons.MUTE;
+            case TAB_MENU_UNMUTE_SITE:
+                return FluentIcons.UNMUTE;
+            case TAB_MENU_SELECT_TAB:
+                return FluentIcons.SELECT_TAB;
+            case TAB_MENU_CLOSE_TAB:
+                return FluentIcons.DISMISS;
+            default:
+                break;
+        }
+        String low = (label != null) ? label.toLowerCase(java.util.Locale.US) : "";
+        if (low.contains("group") || low.contains("move")) return FluentIcons.GROUP_ADD;
+        if (low.contains("edit bookmark")) return FluentIcons.EDIT;
+        if (low.contains("bookmark")) return FluentIcons.BOOKMARK_STAR;
+        if (low.contains("share")) return FluentIcons.SHARE;
+        if (low.contains("device")) return FluentIcons.DESKTOP_SITE;
+        if (low.contains("unpin")) return FluentIcons.PIN_OFF;
+        if (low.contains("pin")) return FluentIcons.PIN;
+        if (low.contains("unmute")) return FluentIcons.UNMUTE;
+        if (low.contains("mute")) return FluentIcons.MUTE;
+        if (low.contains("select")) return FluentIcons.SELECT_TAB;
+        if (low.contains("close") || low.contains("delete") || low.contains("remove")) return FluentIcons.DISMISS;
+        return FluentIcons.NEW_TAB;
+    }
+
+    private static final class TabCtxMenuItem {
+        final String label;
+        final int menuId;
+        final int fluentIconId;
+        final boolean enabled;
+        final View.OnClickListener clickListener;
+
+        TabCtxMenuItem(String label, int menuId, int fluentIconId, boolean enabled, View.OnClickListener clickListener) {
+            this.label = label;
+            this.menuId = menuId;
+            this.fluentIconId = fluentIconId;
+            this.enabled = enabled;
+            this.clickListener = clickListener;
+        }
+    }
+
+    /**
+     * Hooked from Lp8g.i(...) (TabOverflowMenuCoordinator.createAndShowMenu) right after Lvw6.g()
+     * populates Lfv8 (ModelList). Replaces Chromium's Material popup on tab-card long-press with
+     * a native ColorOS 17 COUIPopupListWindow-spec frosted glass flyout + official Fluent UI icons.
+     */
+    public static boolean tryShowCouiTabContextMenu(
+            Activity activity, Object anchorProvider, Object modelList, Object coordinator, Object itemId) {
+        if (activity == null || modelList == null || coordinator == null) return false;
+        try {
+            initTabCtxReflect(activity.getClassLoader());
+            if (!sTabCtxReflectInit) return false;
+
+            Field fList = findFieldHierarchy(modelList.getClass(), "s");
+            if (fList == null) return false;
+            Object rawList = fList.get(modelList);
+            if (!(rawList instanceof List)) return false;
+            List<?> entries = (List<?>) rawList;
+            if (entries.isEmpty()) return false;
+
+            ArrayList<TabCtxMenuItem> parsed = new ArrayList<TabCtxMenuItem>();
+            Field fPm = null;
+            for (int i = 0; i < entries.size(); i++) {
+                Object entry = entries.get(i);
+                if (entry == null) continue;
+                if (fPm == null) {
+                    fPm = findFieldHierarchy(entry.getClass(), "b");
+                    if (fPm == null) return false;
+                }
+                Object pm = fPm.get(entry);
+                if (pm == null) continue;
+                Object rawKeys = sPmGetAllSet.invoke(pm);
+                if (!(rawKeys instanceof List)) continue;
+                List<?> setKeys = (List<?>) rawKeys;
+
+                String title = null;
+                if (sKeyTitle != null && setKeys.contains(sKeyTitle)) {
+                    Object tv = sPmGetObj.invoke(pm, sKeyTitle);
+                    if (tv instanceof CharSequence) title = tv.toString();
+                }
+                if ((title == null || title.isEmpty()) && sKeyTitleId != null && setKeys.contains(sKeyTitleId)) {
+                    int tid = ((Integer) sPmGetInt.invoke(pm, sKeyTitleId)).intValue();
+                    if (tid != 0) {
+                        try {
+                            title = activity.getString(tid);
+                        } catch (Throwable ignored) {}
+                    }
+                }
+                if (title == null || title.isEmpty()) continue;
+
+                int menuId = 0;
+                if (sKeyMenuId != null && setKeys.contains(sKeyMenuId)) {
+                    menuId = ((Integer) sPmGetInt.invoke(pm, sKeyMenuId)).intValue();
+                }
+                boolean enabled = true;
+                if (sKeyEnabled != null && setKeys.contains(sKeyEnabled)) {
+                    enabled = ((Boolean) sPmGetBool.invoke(pm, sKeyEnabled)).booleanValue();
+                }
+                View.OnClickListener clickListener = null;
+                if (sKeyClick != null && setKeys.contains(sKeyClick)) {
+                    Object clObj = sPmGetObj.invoke(pm, sKeyClick);
+                    if (clObj instanceof View.OnClickListener) {
+                        clickListener = (View.OnClickListener) clObj;
+                    }
+                }
+                int iconId = mapTabContextFluentIcon(menuId, title);
+                parsed.add(new TabCtxMenuItem(title, menuId, iconId, enabled, clickListener));
+            }
+            if (parsed.isEmpty()) return false;
+
+            Rect anchorRect = null;
+            if (anchorProvider != null) {
+                try {
+                    Method getRect = anchorProvider.getClass().getMethod("c");
+                    Object rObj = getRect.invoke(anchorProvider);
+                    if (rObj instanceof Rect) {
+                        anchorRect = new Rect((Rect) rObj);
+                    }
+                } catch (Throwable ignored) {}
+            }
+
+            ViewGroup content = activity.findViewById(android.R.id.content);
+            if (content == null) return false;
+            CouiLiquidGlassNavBar navBar = null;
+            View navView = content.findViewWithTag(NAV_TAG);
+            if (navView instanceof CouiLiquidGlassNavBar) {
+                navBar = (CouiLiquidGlassNavBar) navView;
+            }
+            CouiTabContextFlyoutOverlay overlay;
+            if (navBar != null) {
+                overlay = navBar.ensureTabContextFlyoutOverlay();
+            } else {
+                View existing = content.findViewWithTag(TAB_CTX_FLYOUT_TAG);
+                if (existing instanceof CouiTabContextFlyoutOverlay) {
+                    overlay = (CouiTabContextFlyoutOverlay) existing;
+                } else {
+                    overlay = new CouiTabContextFlyoutOverlay(activity, isDarkMode(activity), null);
+                    overlay.setTag(TAB_CTX_FLYOUT_TAG);
+                    content.addView(overlay, new FrameLayout.LayoutParams(
+                            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+                }
+                overlay.updateTheme(isDarkMode(activity));
+                overlay.bringToFront();
+            }
+            if (overlay == null) return false;
+
+            float tx = (navBar != null) ? navBar.getLastTouchRawX() : -1f;
+            float ty = (navBar != null) ? navBar.getLastTouchRawY() : -1f;
+            if ((tx <= 0f || ty <= 0f) && anchorRect != null && !anchorRect.isEmpty()) {
+                tx = anchorRect.exactCenterX();
+                ty = anchorRect.exactCenterY();
+            }
+            if (tx <= 0f || ty <= 0f) {
+                DisplayMetrics dm = activity.getResources().getDisplayMetrics();
+                tx = dm.widthPixels * 0.5f;
+                ty = dm.heightPixels * 0.45f;
+            }
+            if (navBar != null) {
+                navBar.markViewBackdropDirty();
+            }
+            overlay.showMenu(parsed, anchorRect, tx, ty, coordinator, itemId);
+            Log.i(TAG, "CouiTabContextFlyout shown items=" + parsed.size()
+                    + " touch=(" + Math.round(tx) + "," + Math.round(ty) + ")");
+            return true;
+        } catch (Throwable t) {
+            Log.w(TAG, "tryShowCouiTabContextMenu failed, falling back", t);
+            return false;
+        }
+    }
+
+    /**
+     * Native ColorOS 17 COUIPopupListWindow-parity Tab-Hold Context Flyout Overlay.
+     * Matches Settings > Sound & vibration > Volume button function:
+     * - 20dp squircle frosted blurred glass surface (live RenderNode backdrop blur of Hub cards
+     *   + ColorOS 17 coui_popup_list_blend_blur glaze + diagonal sheen + specular rim)
+     * - Clipped-out ALPHA_8 diffuse outer drop shadow (zero HWUI white-box cutout)
+     * - Touch-coordinate anchoring (PreciseClickHelper / COUIClickSelectMenu) with smart screen-edge
+     *   clamping, above/below flip, and animation pivot radiating directly from the user's fingertip
+     * - 120Hz Choreographer 2nd-order COUI spring physics (enter bounce=0.20, response=0.35s;
+     *   exit critically damped response=0.24s)
+     * - Official Microsoft Fluent UI 24dp vector icons (20dp) + 15.5sp sans-serif typography + 0.5dp inset dividers.
+     */
+    public static final class CouiTabContextFlyoutOverlay extends FrameLayout {
+        private final Activity activity;
+        private CouiLiquidGlassNavBar navBar;
+        private final TabContextCardView cardView;
+        private final LinearLayout listContainer;
+        private boolean isDark;
+        private boolean open = false;
+        private boolean animRunning = false;
+        private Object activeCoordinator;
+        private Object activeItemId;
+
+        // 2nd-order COUI spring state (BasePopupMenuAnimationController: enter bounce=0.20 response=0.35s)
+        private float scalePos = 0.36f;
+        private float scaleVel = 0f;
+        private float scaleTarget = 1f;
+        private float alphaPos = 0f;
+        private float pivotXLocal = 0f;
+        private float pivotYLocal = 0f;
+        private long lastFrameNanos = 0L;
+
+        private Bitmap shadowBmp = null;
+        private int shadowBmpW = -1;
+        private int shadowBmpH = -1;
+        private final Paint shadowDrawPaint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
+        private final Path shadowClipPath = new Path();
+        private final RectF shadowClipRect = new RectF();
+        private final int[] myWinLoc = new int[2];
+
+        private final Choreographer.FrameCallback springTick = new Choreographer.FrameCallback() {
+            @Override
+            public void doFrame(long frameTimeNanos) {
+                if (!animRunning) return;
+                float dt = (lastFrameNanos == 0L)
+                        ? 0.008f
+                        : Math.max(0.004f, Math.min(0.030f, (frameTimeNanos - lastFrameNanos) / 1_000_000_000f));
+                lastFrameNanos = frameTimeNanos;
+
+                // Enter: bounce=0.20, response=0.35s (k=322.2, c=28.72)
+                // Exit:  bounce=0.00, response=0.24s (k=685.4, c=52.36)
+                float k = open ? 322.2f : 685.4f;
+                float c = open ? 28.72f : 52.36f;
+                float accel = k * (scaleTarget - scalePos) - c * scaleVel;
+                scaleVel += accel * dt;
+                scalePos += scaleVel * dt;
+
+                if (open) {
+                    alphaPos = Math.min(1f, alphaPos + dt / 0.12f);
+                } else {
+                    alphaPos = Math.max(0f, alphaPos - dt / 0.14f);
+                }
+
+                float clampedScale = Math.max(0.10f, Math.min(1.15f, scalePos));
+                cardView.setPivotX(pivotXLocal);
+                cardView.setPivotY(pivotYLocal);
+                cardView.setScaleX(clampedScale);
+                cardView.setScaleY(clampedScale);
+                cardView.setAlpha(alphaPos);
+                cardView.invalidate();
+                invalidate();
+
+                boolean settled = Math.abs(scaleTarget - scalePos) < 0.002f
+                        && Math.abs(scaleVel) < 0.015f
+                        && (open ? alphaPos >= 0.999f : alphaPos <= 0.001f);
+                if (!settled && (open || alphaPos > 0.002f)) {
+                    Choreographer.getInstance().postFrameCallback(this);
+                } else {
+                    animRunning = false;
+                    if (!open) {
+                        setVisibility(View.GONE);
+                        listContainer.removeAllViews();
+                    } else {
+                        scalePos = 1f;
+                        scaleVel = 0f;
+                        alphaPos = 1f;
+                        cardView.setScaleX(1f);
+                        cardView.setScaleY(1f);
+                        cardView.setAlpha(1f);
+                        cardView.invalidate();
+                        invalidate();
+                    }
+                }
+            }
+        };
+
+        public CouiTabContextFlyoutOverlay(Activity activity, boolean isDark, CouiLiquidGlassNavBar navBar) {
+            super(activity);
+            this.activity = activity;
+            this.isDark = isDark;
+            this.navBar = navBar;
+            setVisibility(View.GONE);
+            setClickable(true);
+            setFocusable(true);
+            setFocusableInTouchMode(true);
+            setClipChildren(false);
+            setClipToPadding(false);
+            setBackgroundColor(Color.TRANSPARENT);
+
+            setOnClickListener(new OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    dismiss();
+                }
+            });
+
+            cardView = new TabContextCardView(activity);
+            cardView.setOrientation(LinearLayout.VERTICAL);
+            cardView.setClickable(true);
+
+            ScrollView sv = new ScrollView(activity);
+            sv.setBackgroundColor(Color.TRANSPARENT);
+            sv.setOverScrollMode(View.OVER_SCROLL_NEVER);
+            sv.setVerticalScrollBarEnabled(false);
+
+            listContainer = new LinearLayout(activity);
+            listContainer.setBackgroundColor(Color.TRANSPARENT);
+            listContainer.setOrientation(LinearLayout.VERTICAL);
+            listContainer.setPadding(dp(activity, 6), dp(activity, 8), dp(activity, 6), dp(activity, 8));
+            sv.addView(listContainer, new FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+            cardView.addView(sv, new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+            addView(cardView, new FrameLayout.LayoutParams(
+                    dp(activity, 232), ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP | Gravity.START));
+        }
+
+        void setNavBar(CouiLiquidGlassNavBar nb) {
+            this.navBar = nb;
+        }
+
+        void updateTheme(boolean dark) {
+            if (this.isDark != dark) {
+                this.isDark = dark;
+                cardView.invalidate();
+                invalidate();
+            }
+        }
+
+        void invalidateCard() {
+            if (cardView != null) cardView.invalidate();
+        }
+
+        public boolean isOpen() {
+            return open;
+        }
+
+        public boolean isAnimating() {
+            return animRunning;
+        }
+
+        void showMenu(List<TabCtxMenuItem> items, Rect anchorRect, float rawTouchX, float rawTouchY,
+                final Object coordinator, final Object itemId) {
+            this.activeCoordinator = coordinator;
+            this.activeItemId = itemId;
+            this.isDark = isDarkMode(activity);
+
+            // Measure exact optimal COUI width (coui_popup_list_window_min_width 168dp .. 264dp)
+            Paint measurePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+            measurePaint.setTextSize(TypedValue.applyDimension(
+                    TypedValue.COMPLEX_UNIT_SP, 15.5f, activity.getResources().getDisplayMetrics()));
+            measurePaint.setTypeface(Typeface.create("sans-serif", Typeface.NORMAL));
+            float maxTextW = 0f;
+            for (int i = 0; i < items.size(); i++) {
+                float tw = measurePaint.measureText(items.get(i).label);
+                if (tw > maxTextW) maxTextW = tw;
+            }
+            int chromePad = dp(activity, 6 + 14 + 20 + 12 + 14 + 6 + 8); // margins + icon + gap + breathing room
+            int cardW = Math.max(dp(activity, 188), Math.min(dp(activity, 266), Math.round(maxTextW) + chromePad));
+
+            // Populate rows with crisp Fluent icons & 0.5dp ColorOS 17 inset dividers
+            listContainer.removeAllViews();
+            int rowH = dp(activity, 44);
+            int divH = Math.max(1, Math.round(dpF(activity, 0.5f)));
+            int textCol = isDark ? 0xF2FFFFFF : 0xFF141414;
+            int disabledCol = isDark ? 0x59FFFFFF : 0x59141414;
+            int divCol = isDark ? 0x16FFFFFF : 0x10000000;
+
+            for (int i = 0; i < items.size(); i++) {
+                final TabCtxMenuItem item = items.get(i);
+                LinearLayout row = new LinearLayout(activity);
+                row.setOrientation(LinearLayout.HORIZONTAL);
+                row.setGravity(Gravity.CENTER_VERTICAL);
+                row.setClickable(item.enabled);
+                row.setFocusable(item.enabled);
+                row.setPadding(dp(activity, 14), 0, dp(activity, 14), 0);
+                row.setBackground(CouiGlassFlyoutOverlay.createRowHighlightDrawable(
+                        activity, isDark, dpF(activity, 12f)));
+
+                FluentVectorIconView iconView = new FluentVectorIconView(
+                        activity, item.fluentIconId, item.enabled ? textCol : disabledCol);
+                LinearLayout.LayoutParams ilp = new LinearLayout.LayoutParams(
+                        dp(activity, 20), dp(activity, 20));
+                ilp.rightMargin = dp(activity, 12);
+                row.addView(iconView, ilp);
+
+                TextView labelTv = new TextView(activity);
+                labelTv.setText(item.label);
+                labelTv.setTextColor(item.enabled ? textCol : disabledCol);
+                labelTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15.5f);
+                labelTv.setTypeface(Typeface.create("sans-serif", Typeface.NORMAL));
+                labelTv.setSingleLine(true);
+                labelTv.setEllipsize(TextUtils.TruncateAt.END);
+                row.addView(labelTv, new LinearLayout.LayoutParams(
+                        0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+                if (item.enabled) {
+                    row.setOnClickListener(new OnClickListener() {
+                        @Override
+                        public void onClick(View v) {
+                            performCouiHaptic(v);
+                            dismissInternal(false);
+                            dispatchTabMenuItemClick(item, coordinator, itemId, v);
+                        }
+                    });
+                }
+                listContainer.addView(row, new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, rowH));
+
+                if (i < items.size() - 1) {
+                    View div = new View(activity);
+                    div.setBackgroundColor(divCol);
+                    LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(
+                            ViewGroup.LayoutParams.MATCH_PARENT, divH);
+                    dlp.leftMargin = dp(activity, 46); // aligns cleanly under text start (14+20+12)
+                    dlp.rightMargin = dp(activity, 14);
+                    listContainer.addView(div, dlp);
+                }
+            }
+
+            // Compute exact card height & dynamic touch-anchored position (PreciseClickHelper / COUIClickSelectMenu)
+            DisplayMetrics dm = activity.getResources().getDisplayMetrics();
+            int screenW = (getWidth() > 0) ? getWidth() : dm.widthPixels;
+            int screenH = (getHeight() > 0) ? getHeight() : dm.heightPixels;
+            getLocationInWindow(myWinLoc);
+            float localTouchX = rawTouchX - myWinLoc[0];
+            float localTouchY = rawTouchY - myWinLoc[1];
+
+            int sb = sTopInsetPx > 0 ? sTopInsetPx : systemStatusBarHeight(activity);
+            if (sb <= 0) sb = dp(activity, 36);
+            int safeTop = sb + dp(activity, 12);
+            int navReserve = (navBar != null) ? navBar.getNavBarReservedBottomPx() : dp(activity, 96);
+            int safeBottom = Math.max(safeTop + dp(activity, 120), screenH - navReserve - dp(activity, 10));
+            int maxAvailH = Math.max(dp(activity, 120), safeBottom - safeTop);
+            int rawCardH = dp(activity, 16) + items.size() * rowH + Math.max(0, items.size() - 1) * divH;
+            int cardH = Math.min(rawCardH, maxAvailH);
+            cardView.setMaxHeight(maxAvailH);
+
+            int sideMargin = dp(activity, 16);
+            int left;
+            if (localTouchX < screenW * 0.5f) {
+                left = Math.round(localTouchX - dpF(activity, 24f));
+            } else {
+                left = Math.round(localTouchX - cardW + dpF(activity, 24f));
+            }
+            left = Math.max(sideMargin, Math.min(screenW - cardW - sideMargin, left));
+
+            int gap = dp(activity, 8);
+            int top;
+            if (localTouchY + gap + cardH <= safeBottom) {
+                // Opens cleanly below fingertip
+                top = Math.round(localTouchY + gap);
+            } else if (localTouchY - gap - cardH >= safeTop) {
+                // Opens cleanly above fingertip
+                top = Math.round(localTouchY - gap - cardH);
+            } else {
+                // Centered around fingertip clamped inside safe viewport
+                top = Math.round(localTouchY - cardH * 0.5f);
+                top = Math.max(safeTop, Math.min(safeBottom - cardH, top));
+            }
+
+            FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) cardView.getLayoutParams();
+            lp.width = cardW;
+            lp.height = ViewGroup.LayoutParams.WRAP_CONTENT;
+            lp.gravity = Gravity.TOP | Gravity.START;
+            lp.leftMargin = left;
+            lp.topMargin = top;
+            cardView.setLayoutParams(lp);
+
+            // Pivot points straight back to the fingertip coordinate for authentic COUI spring expansion
+            pivotXLocal = Math.max(dpF(activity, 20f), Math.min(cardW - dpF(activity, 20f), localTouchX - left));
+            pivotYLocal = Math.max(0f, Math.min((float) cardH, localTouchY - top));
+
+            open = true;
+            setVisibility(View.VISIBLE);
+            requestFocus();
+            bringToFront();
+
+            scalePos = 0.36f;
+            scaleVel = 0f;
+            scaleTarget = 1f;
+            alphaPos = 0f;
+            cardView.setPivotX(pivotXLocal);
+            cardView.setPivotY(pivotYLocal);
+            cardView.setScaleX(scalePos);
+            cardView.setScaleY(scalePos);
+            cardView.setAlpha(0f);
+            startSpringLoop();
+        }
+
+        private void dispatchTabMenuItemClick(TabCtxMenuItem item, Object coordinator, Object itemId, View clickedView) {
+            try {
+                if (item.clickListener != null) {
+                    item.clickListener.onClick(clickedView);
+                } else if (coordinator != null) {
+                    Field fCb = findFieldHierarchy(coordinator.getClass(), "y");
+                    Field fCollab = findFieldHierarchy(coordinator.getClass(), "B");
+                    Object cb = (fCb != null) ? fCb.get(coordinator) : null;
+                    String collabId = (fCollab != null) ? (String) fCollab.get(coordinator) : null;
+                    if (cb != null) {
+                        Method[] ms = cb.getClass().getMethods();
+                        for (Method m : ms) {
+                            if ("a".equals(m.getName())) {
+                                Class<?>[] pts = m.getParameterTypes();
+                                if (pts.length == 4 && pts[0] == int.class && pts[2] == String.class) {
+                                    m.invoke(cb, item.menuId, itemId, collabId, null);
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                }
+            } catch (Throwable t) {
+                Log.w(TAG, "dispatchTabMenuItemClick failed menuId=" + item.menuId, t);
+            } finally {
+                notifyCoordinatorDismiss(coordinator);
+            }
+        }
+
+        private static void notifyCoordinatorDismiss(Object coordinator) {
+            if (coordinator == null) return;
+            try {
+                Method mk = coordinator.getClass().getMethod("k");
+                mk.invoke(coordinator);
+            } catch (Throwable ignored) {}
+        }
+
+        public void dismiss() {
+            dismissInternal(true);
+        }
+
+        private void dismissInternal(boolean notifyCoordinator) {
+            if (!open) return;
+            open = false;
+            if (notifyCoordinator) {
+                notifyCoordinatorDismiss(activeCoordinator);
+            }
+            activeCoordinator = null;
+            activeItemId = null;
+            scaleTarget = 0.42f;
+            startSpringLoop();
+        }
+
+        private void startSpringLoop() {
+            if (animRunning) {
+                Choreographer.getInstance().removeFrameCallback(springTick);
+            }
+            lastFrameNanos = 0L;
+            animRunning = true;
+            Choreographer.getInstance().postFrameCallback(springTick);
+        }
+
+        private void ensureShadow(int cardW, int cardH) {
+            if (cardW <= 0 || cardH <= 0) return;
+            if (shadowBmp != null && shadowBmpW == cardW && shadowBmpH == cardH) return;
+            int pad = dp(activity, 26);
+            int bw = cardW + pad * 2;
+            int bh = cardH + pad * 2;
+            Bitmap bmp = Bitmap.createBitmap(bw, bh, Bitmap.Config.ALPHA_8);
+            Canvas c = new Canvas(bmp);
+            Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+            p.setColor(0xFF000000);
+            p.setMaskFilter(new BlurMaskFilter(dpF(activity, 18f), BlurMaskFilter.Blur.NORMAL));
+            float r = dpF(activity, 20f);
+            c.drawRoundRect(new RectF(pad, pad, pad + cardW, pad + cardH), r, r, p);
+            if (shadowBmp != null) shadowBmp.recycle();
+            shadowBmp = bmp;
+            shadowBmpW = cardW;
+            shadowBmpH = cardH;
+        }
+
+        @Override
+        protected void dispatchDraw(Canvas canvas) {
+            if (cardView != null && cardView.getVisibility() == View.VISIBLE && cardView.getAlpha() > 0.02f) {
+                int cw = cardView.getWidth();
+                int ch = cardView.getHeight();
+                if (cw > 0 && ch > 0) {
+                    ensureShadow(cw, ch);
+                    if (shadowBmp != null) {
+                        int pad = dp(activity, 26);
+                        float r = dpF(activity, 20f);
+                        float cl = cardView.getLeft() + cardView.getTranslationX();
+                        float ct = cardView.getTop() + cardView.getTranslationY();
+                        float px = cl + cardView.getPivotX();
+                        float py = ct + cardView.getPivotY();
+                        float sx = cardView.getScaleX();
+                        float sy = cardView.getScaleY();
+                        int baseAlpha = isDark ? 0x54 : 0x24;
+                        int a = Math.max(0, Math.min(255, Math.round(baseAlpha * cardView.getAlpha())));
+                        if (a > 0) {
+                            int save = canvas.save();
+                            canvas.scale(sx, sy, px, py);
+                            shadowClipPath.rewind();
+                            shadowClipRect.set(cl, ct, cl + cw, ct + ch);
+                            shadowClipPath.addRoundRect(shadowClipRect, r, r, Path.Direction.CW);
+                            canvas.clipOutPath(shadowClipPath);
+                            shadowDrawPaint.setColorFilter(new PorterDuffColorFilter(Color.argb(a, 0, 0, 0), PorterDuff.Mode.SRC_IN));
+                            canvas.drawBitmap(shadowBmp, cl - pad, ct - pad + dpF(activity, 5f), shadowDrawPaint);
+                            canvas.restoreToCount(save);
+                        }
+                    }
+                }
+            }
+            super.dispatchDraw(canvas);
+        }
+
+        @Override
+        public boolean dispatchKeyEvent(KeyEvent event) {
+            if (open && event.getKeyCode() == KeyEvent.KEYCODE_BACK
+                    && event.getAction() == KeyEvent.ACTION_UP) {
+                dismiss();
+                return true;
+            }
+            return super.dispatchKeyEvent(event);
+        }
+
+        @Override
+        protected void onDetachedFromWindow() {
+            if (animRunning) {
+                animRunning = false;
+                Choreographer.getInstance().removeFrameCallback(springTick);
+            }
+            if (shadowBmp != null) {
+                shadowBmp.recycle();
+                shadowBmp = null;
+                shadowBmpW = -1;
+                shadowBmpH = -1;
+            }
+            super.onDetachedFromWindow();
+        }
+
+        private final class TabContextCardView extends LinearLayout {
+            private final Paint bgPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+            private final Paint sheenPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+            private final Paint rimPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+            private final RectF cardRect = new RectF();
+            private int maxHeightPx = Integer.MAX_VALUE;
+            private int lastGradW = -1, lastGradH = -1;
+            private boolean lastGradDark = false;
+            private LinearGradient cachedSheen = null;
+            private LinearGradient cachedRim = null;
+
+            TabContextCardView(Context ctx) {
+                super(ctx);
+                setWillNotDraw(false);
+                setElevation(0f);
+                final float radiusPx = dpF(ctx, 20f);
+                setOutlineProvider(new ViewOutlineProvider() {
+                    @Override
+                    public void getOutline(View view, Outline outline) {
+                        outline.setRoundRect(0, 0, view.getWidth(), view.getHeight(), radiusPx);
+                        outline.setAlpha(0f);
+                    }
+                });
+                setClipToOutline(true);
+                rimPaint.setStyle(Paint.Style.STROKE);
+            }
+
+            void setMaxHeight(int px) {
+                this.maxHeightPx = px;
+            }
+
+            @Override
+            protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
+                if (maxHeightPx > 0 && maxHeightPx < Integer.MAX_VALUE) {
+                    heightMeasureSpec = MeasureSpec.makeMeasureSpec(maxHeightPx, MeasureSpec.AT_MOST);
+                }
+                super.onMeasure(widthMeasureSpec, heightMeasureSpec);
+            }
+
+            @Override
+            protected void onDraw(Canvas canvas) {
+                int w = getWidth();
+                int h = getHeight();
+                if (w > 0 && h > 0) {
+                    float r = dpF(getContext(), 20f);
+                    cardRect.set(0.5f, 0.5f, w - 0.5f, h - 0.5f);
+                    boolean viewBlur = (navBar != null && navBar.drawViewBackdropBlur(canvas, this, cardRect, r));
+                    if (viewBlur) {
+                        // ColorOS 17 COUIPopupListWindow frosted glass glaze over live RenderNode backdrop blur
+                        bgPaint.setColor(isDark ? 0xA2222226 : 0xA4FFFFFF);
+                    } else {
+                        bgPaint.setColor(isDark ? 0xF2242426 : 0xF5F8F9FB);
+                    }
+                    canvas.drawRoundRect(cardRect, r, r, bgPaint);
+
+                    if (w != lastGradW || h != lastGradH || isDark != lastGradDark
+                            || cachedSheen == null || cachedRim == null) {
+                        lastGradW = w;
+                        lastGradH = h;
+                        lastGradDark = isDark;
+                        cachedSheen = new LinearGradient(
+                                0, 0, 0, h,
+                                isDark
+                                        ? new int[]{0x20FFFFFF, 0x06FFFFFF, 0x10000000}
+                                        : new int[]{0x48FFFFFF, 0x14FFFFFF, 0x0EE8EEF6},
+                                new float[]{0f, 0.45f, 1f},
+                                Shader.TileMode.CLAMP
+                        );
+                        cachedRim = new LinearGradient(
+                                0, 0, w, h,
+                                isDark
+                                        ? new int[]{0x70FFFFFF, 0x22FFFFFF, 0x48FFFFFF}
+                                        : new int[]{0xFFFFFFFF, 0x5AFFFFFF, 0xE6FFFFFF},
+                                new float[]{0f, 0.5f, 1f},
+                                Shader.TileMode.CLAMP
+                        );
+                    }
+                    sheenPaint.setShader(cachedSheen);
+                    canvas.drawRoundRect(cardRect, r, r, sheenPaint);
+
+                    rimPaint.setShader(null);
+                    rimPaint.setStrokeWidth(dpF(getContext(), 0.7f));
+                    rimPaint.setColor(isDark ? 0x28FFFFFF : 0x16000000);
+                    canvas.drawRoundRect(cardRect, r, r, rimPaint);
+
+                    cardRect.inset(dpF(getContext(), 0.8f), dpF(getContext(), 0.8f));
+                    rimPaint.setStrokeWidth(dpF(getContext(), 1.0f));
+                    rimPaint.setShader(cachedRim);
+                    canvas.drawRoundRect(cardRect, r - dpF(getContext(), 0.8f), r - dpF(getContext(), 0.8f), rimPaint);
+                }
+                super.onDraw(canvas);
+            }
+        }
+
+        private static final class FluentVectorIconView extends View {
+            private final int fluentIconId;
+            private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+
+            FluentVectorIconView(Context ctx, int fluentIconId, int tintColor) {
+                super(ctx);
+                this.fluentIconId = fluentIconId;
+                paint.setStyle(Paint.Style.FILL);
+                paint.setColor(tintColor);
+            }
+
+            @Override
+            protected void onDraw(Canvas c) {
+                super.onDraw(c);
+                float w = getWidth();
+                float h = getHeight();
+                if (w <= 0f || h <= 0f) return;
+                FluentIcons.drawCentered(c, fluentIconId, w * 0.5f, h * 0.5f, Math.min(w, h) * 1.02f, paint);
             }
         }
     }
