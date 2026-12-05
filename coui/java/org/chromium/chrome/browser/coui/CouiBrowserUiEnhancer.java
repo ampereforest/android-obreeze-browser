@@ -111,8 +111,8 @@ import java.util.WeakHashMap;
  *    - Floating Center Frosted Glass Pill (56dp tall, 12dp side gaps): 3 items (Search, Home, Tabs),
  *      filled solid black active icon + bold label (no permanent blob at rest), clean outline inactive icons,
  *      transient frosted glass sliding feedback strictly during active touch/drag.
- *    - Detached Right Glass Circle (56x56dp): Menu (opens bottom-right anchored ColorOS 17 Glass Flyout Menu;
- *      long-press opens Extensions).
+ *    - Detached Right Glass Circle (58x58dp): Menu (tap opens bottom-right anchored ColorOS 17 Glass Flyout Menu;
+ *      hold + small swipe-up reveals matching 58x58dp Liquid Glass floating Extensions circle).
  *    - Real 120fps SurfaceFlinger hardware blur over Chromium's live SurfaceView via
  *      SurfaceControl.Builder.setEffectLayer() + setBackgroundBlurRadius() + setCornerRadius()
  *      (InstaGlass VideoBlur technique), with clean bright frosted glass tint & specular rim.
@@ -133,6 +133,7 @@ public final class CouiBrowserUiEnhancer {
     private static final String TAG = "CouiBrowserUi";
     private static final String NAV_TAG = "coui_liquid_glass_nav_bar";
     private static final String FLYOUT_TAG = "coui_glass_flyout_overlay";
+    private static final String EXTENSION_QUICK_TAG = "coui_extension_quick_overlay";
     private static final String SETTINGS_BACK_TAG = "coui_settings_back_btn";
     private static final String SETTINGS_TOP_BLUR_TAG = "coui_settings_top_blur";
     private static final String OVERSCROLL_TAG = "coui_overscroll_attached";
@@ -691,21 +692,39 @@ public final class CouiBrowserUiEnhancer {
 
     /**
      * Smali hook (Law1.x / BrowserControlsManager.notifyControlOffsetChanged):
-     * Receives Chromium's live compositor scroll offset (0 at top down to -topControlsHeight)
-     * and drives Echo-Music directional auto-hide for BOTH top header and bottom 3-piece nav bar.
+     * Receives Chromium's BrowserControlsManager instance and live compositor scroll offset
+     * (0 at top down to -topControlsHeight) and drives synchronized Echo-Music auto-hide
+     * with pixel-locked zero-gap clamping for BOTH top header and bottom 3-piece nav bar.
      */
     public static void onBrowserControlsOffset(View controlContainer, int topControlOffsetPx) {
+        onBrowserControlsOffset(null, controlContainer, topControlOffsetPx);
+    }
+
+    public static void onBrowserControlsOffset(Object browserControlsManager, View controlContainer, int topControlOffsetPx) {
         if (controlContainer == null) return;
         try {
-            Activity act = unwrapActivity(controlContainer.getContext());
-            if (act == null) return;
-            ViewGroup content = act.findViewById(android.R.id.content);
-            if (content == null) return;
-            View nav = content.findViewWithTag(NAV_TAG);
-            if (nav instanceof CouiLiquidGlassNavBar) {
-                ((CouiLiquidGlassNavBar) nav).onChromiumControlsOffset(controlContainer, topControlOffsetPx);
+            CouiLiquidGlassNavBar nav = resolveActiveNavBar(controlContainer);
+            if (nav != null) {
+                nav.onChromiumControlsOffset(browserControlsManager, controlContainer, topControlOffsetPx);
             }
         } catch (Throwable ignored) {}
+    }
+
+    /**
+     * Smali hook (Ltkf.a / TabBrowserControlsConstraintsHelper.getConstraints):
+     * Keeps Chromium's BrowserControlsState synchronized to HIDDEN (2) whenever our Echo-Music
+     * auto-hide has hidden the top address bar on a scrollable web tab, eliminating the ~317px
+     * top blank white band caused by Blink's post-load SHOWN lock or <50% scroll snap-back.
+     */
+    public static int adjustBrowserControlsConstraints(Object tab, int origConstraints) {
+        if (origConstraints == 2) return 2; // Never interfere with fullscreen HIDDEN
+        try {
+            CouiLiquidGlassNavBar nav = resolveActiveNavBar(null);
+            if (nav != null) {
+                return nav.adjustBrowserControlsConstraintsForTab(tab, origConstraints);
+            }
+        } catch (Throwable ignored) {}
+        return origConstraints;
     }
 
     private static CouiLiquidGlassNavBar resolveActiveNavBar(View hintView) {
@@ -6549,7 +6568,8 @@ public final class CouiBrowserUiEnhancer {
         static final int SLOT_RIGHT = 2;
         static final int SLOT_FLYOUT = 3;
         static final int SLOT_ADDRESS_BAR = 4;
-        private static final int SLOT_COUNT = 5;
+        static final int SLOT_EXTENSION = 5;
+        private static final int SLOT_COUNT = 6;
 
         private static final Method M_SET_EFFECT_LAYER;
         private static final Method M_SET_BLUR_RADIUS;
@@ -7073,8 +7093,8 @@ public final class CouiBrowserUiEnhancer {
      * - Center Floating Frosted Glass Pill (height=56dp, 12dp side gaps):
      *   3 items only (Search, Home, Tabs) — selected item renders as filled solid black icon + bold label
      *   with ZERO permanent blob at rest; transient frosted glass lens appears strictly while pressing/sliding.
-     * - Right Detached Glass Circle (56x56dp): Menu (tap opens bottom-right anchored ColorOS 17 Glass Flyout Menu;
-     *   long-press opens Extensions).
+     * - Right Detached Glass Circle (58x58dp): Menu (tap opens bottom-right anchored ColorOS 17 Glass Flyout Menu;
+     *   hold + small swipe-up reveals matching 58x58dp Liquid Glass floating Extensions circle).
      */
     public static final class CouiLiquidGlassNavBar extends FrameLayout {
         private static final String[] CENTER_LABELS = {"Search", "Home", "Tabs"};
@@ -7094,6 +7114,7 @@ public final class CouiBrowserUiEnhancer {
         private final CenterCapsuleView centerPillView;
         private final AccessoryCircleView rightCircleView;
         private CouiGlassFlyoutOverlay flyoutOverlay;
+        private CouiExtensionQuickOverlay extensionQuickOverlay;
         private int selectedCenterIndex = 1; // Default active item: Home
         private boolean isDark;
         private boolean hiddenByIme = false;
@@ -7112,6 +7133,7 @@ public final class CouiBrowserUiEnhancer {
         private boolean lastUrlFocused = false;
         private boolean lastFullscreenState = false;
         private boolean lastFlyoutOpen = false;
+        private boolean lastExtQuickOpen = false;
         private final Runnable mediaBlurRecheckRunnable = new Runnable() {
             @Override
             public void run() {
@@ -7295,6 +7317,9 @@ public final class CouiBrowserUiEnhancer {
                 if (flyoutOverlay != null && flyoutOverlay.isOpen()) {
                     flyoutOverlay.dismiss();
                 }
+                if (extensionQuickOverlay != null && extensionQuickOverlay.isOpen()) {
+                    extensionQuickOverlay.dismiss();
+                }
                 setVisibility(View.GONE);
             } else {
                 setVisibility(View.VISIBLE);
@@ -7360,6 +7385,9 @@ public final class CouiBrowserUiEnhancer {
                 if (flyoutOverlay != null && (flyoutOverlay.isOpen() || flyoutOverlay.isAnimating())) {
                     flyoutOverlay.invalidateCard();
                 }
+                if (extensionQuickOverlay != null && (extensionQuickOverlay.isOpen() || extensionQuickOverlay.isAnimating())) {
+                    extensionQuickOverlay.invalidateCircle();
+                }
             } catch (Throwable t) {
                 viewBackdropValid = false;
             } finally {
@@ -7422,7 +7450,191 @@ public final class CouiBrowserUiEnhancer {
         private float webAccumUpPx = 0f;
         private boolean webFingerDown = false;
         private int lastEffYAtWebUpdate = Integer.MIN_VALUE;
+        private int lastWebScrollYPx = 0;
         private final int[] hitLoc = new int[2];
+
+        // v9.3: Blink/Viz BrowserControlsManager (Law1) & TabBrowserControlsConstraintsHelper (Ltkf) sync
+        // Eliminates the ~317px top blank white band when the address bar hides on scroll.
+        private java.lang.ref.WeakReference<Object> cachedBcmRef;
+        private Field bcmTabField;
+        private Field bcmTopHeightField;
+        private Field bcmContentOffsetField;
+        private Method tkfUpdateMethod;
+        private Method tabIsDestroyedMethod;
+        private Method tabIsFrozenMethod;
+        private Method tabIsNativePageMethod;
+        private Method tabGetWebContentsMethod;
+        private boolean bcmReflectInit = false;
+        private long lastPushHideMs = 0L;
+        private int hideReassertCount = 0;
+        private int lastContentOffSample = -1;
+        private long lastContentOffDecreaseMs = 0L;
+        private final Runnable verifyHiddenSettledRunnable = new Runnable() {
+            @Override
+            public void run() {
+                if (!isAttachedToWindow() || !barsHiddenByScroll || isInViewBackdropMode()) return;
+                Window w = activity.getWindow();
+                View decor = (w != null) ? w.getDecorView() : null;
+                if (shouldForceShowBars(decor)) return;
+                int liveOff = getLiveContentOffsetPx();
+                if (liveOff > 2) {
+                    pushChromiumBrowserControls(true, false, false);
+                    applyClampedTopTranslation();
+                }
+            }
+        };
+
+        private void ensureBcmReflection(Object bcm) {
+            if (bcmReflectInit || bcm == null) return;
+            bcmReflectInit = true;
+            try {
+                Class<?> bcmCls = bcm.getClass();
+                ClassLoader cl = bcmCls.getClassLoader();
+                bcmTabField = bcmCls.getDeclaredField("O");
+                bcmTabField.setAccessible(true);
+                bcmTopHeightField = bcmCls.getDeclaredField("y");
+                bcmTopHeightField.setAccessible(true);
+                bcmContentOffsetField = bcmCls.getDeclaredField("G");
+                bcmContentOffsetField.setAccessible(true);
+
+                Class<?> tabCls = Class.forName("org.chromium.chrome.browser.tab.Tab", false, cl);
+                tabIsDestroyedMethod = tabCls.getMethod("isDestroyed");
+                tabIsFrozenMethod = tabCls.getMethod("isFrozen");
+                tabIsNativePageMethod = tabCls.getMethod("isNativePage");
+                tabGetWebContentsMethod = tabCls.getMethod("getWebContents");
+
+                Class<?> tkfCls = Class.forName("tkf", false, cl);
+                tkfUpdateMethod = tkfCls.getMethod("c", int.class, tabCls, boolean.class);
+                tkfUpdateMethod.setAccessible(true);
+                Log.i(TAG, "BrowserControls sync reflection ready (Law1 + Ltkf)");
+            } catch (Throwable t) {
+                Log.w(TAG, "BrowserControls sync reflection failed", t);
+            }
+        }
+
+        private boolean isEligibleWebTab(Object tab) {
+            if (tab == null || tabIsDestroyedMethod == null || tabIsNativePageMethod == null
+                    || tabGetWebContentsMethod == null) {
+                return false;
+            }
+            try {
+                if (Boolean.TRUE.equals(tabIsDestroyedMethod.invoke(tab))) return false;
+                if (tabIsFrozenMethod != null && Boolean.TRUE.equals(tabIsFrozenMethod.invoke(tab))) return false;
+                if (Boolean.TRUE.equals(tabIsNativePageMethod.invoke(tab))) return false;
+                return tabGetWebContentsMethod.invoke(tab) != null;
+            } catch (Throwable ignored) {
+                return false;
+            }
+        }
+
+        private Object getActiveTabFromBcm() {
+            java.lang.ref.WeakReference<Object> ref = cachedBcmRef;
+            Object bcm = (ref != null) ? ref.get() : null;
+            if (bcm == null || bcmTabField == null) return null;
+            try {
+                return bcmTabField.get(bcm);
+            } catch (Throwable ignored) {
+                return null;
+            }
+        }
+
+        private int getLiveTopControlsHeightPx() {
+            java.lang.ref.WeakReference<Object> ref = cachedBcmRef;
+            Object bcm = (ref != null) ? ref.get() : null;
+            if (bcm != null && bcmTopHeightField != null) {
+                try {
+                    int h = bcmTopHeightField.getInt(bcm);
+                    if (h > 0) return h;
+                } catch (Throwable ignored) {}
+            }
+            if (cachedControlContainer != null && cachedControlContainer.getHeight() > 0) {
+                return cachedControlContainer.getHeight();
+            }
+            return dp(activity, 108);
+        }
+
+        private int getLiveContentOffsetPx() {
+            if (inNtp || inTabSwitcher) return 0;
+            java.lang.ref.WeakReference<Object> ref = cachedBcmRef;
+            Object bcm = (ref != null) ? ref.get() : null;
+            if (bcm != null && bcmContentOffsetField != null) {
+                try {
+                    return Math.max(0, bcmContentOffsetField.getInt(bcm));
+                } catch (Throwable ignored) {}
+            }
+            int h = getLiveTopControlsHeightPx();
+            return Math.max(0, h + lastRawControlsOffset);
+        }
+
+        /**
+         * Pixel-locked zero-gap invariant:
+         * Bottom of control_container (headerH + transY) must NEVER rise above Blink's live
+         * viewport top (contentOffset). A top blank white band is thus structurally impossible.
+         */
+        private float computeClampedTopTransY() {
+            float y = currentTopTransY;
+            if (cachedControlContainer == null || inNtp || inTabSwitcher) return y;
+            int headerH = cachedControlContainer.getHeight();
+            if (headerH <= 0) return y;
+            int contentOff = getLiveContentOffsetPx();
+            if (contentOff > 2) {
+                float minY = (float) (contentOff - headerH);
+                if (minY > 0f) minY = 0f;
+                if (y < minY) y = minY;
+            }
+            return y;
+        }
+
+        private void applyClampedTopTranslation() {
+            if (cachedControlContainer == null) return;
+            float targetY = computeClampedTopTransY();
+            if (Math.abs(cachedControlContainer.getTranslationY() - targetY) > 0.5f) {
+                cachedControlContainer.setTranslationY(targetY);
+                blurController.update();
+            }
+        }
+
+        int adjustBrowserControlsConstraintsForTab(Object tab, int origConstraints) {
+            if (origConstraints == 2) return 2;
+            if (!barsHiddenByScroll) return origConstraints;
+            Window w = activity.getWindow();
+            View decor = (w != null) ? w.getDecorView() : null;
+            if (shouldForceShowBars(decor)) return origConstraints;
+            Object activeTab = getActiveTabFromBcm();
+            if (activeTab != null && tab != null && tab != activeTab) return origConstraints;
+            if (isEligibleWebTab(tab)) {
+                return 2; // BrowserControlsState.HIDDEN
+            }
+            return origConstraints;
+        }
+
+        private void pushChromiumBrowserControls(boolean hide, boolean animate, boolean forceShownOnShow) {
+            if (tkfUpdateMethod == null) return;
+            Object tab = getActiveTabFromBcm();
+            if (!isEligibleWebTab(tab)) return;
+            try {
+                int topH = getLiveTopControlsHeightPx();
+                int currentState;
+                if (hide) {
+                    currentState = 2; // BrowserControlsState.HIDDEN
+                    lastPushHideMs = SystemClock.uptimeMillis();
+                } else {
+                    // Near page top (or nav/focus forceShow) restore SHOWN (1) so header doesn't cover page top;
+                    // mid-page use BOTH (3) so webpage stays behind the translucent glass bar with zero jump.
+                    currentState = (forceShownOnShow || lastWebScrollYPx <= topH + dp(activity, 12)) ? 1 : 3;
+                }
+                tkfUpdateMethod.invoke(null, currentState, tab, animate);
+                lastEffYAtWebUpdate = Integer.MIN_VALUE;
+            } catch (Throwable t) {
+                Log.w(TAG, "pushChromiumBrowserControls err", t);
+            }
+        }
+
+        private static String stripUrlFragment(String url) {
+            if (url == null) return "";
+            int h = url.indexOf('#');
+            return (h >= 0) ? url.substring(0, h) : url;
+        }
 
         void onWebPageTouchState(boolean down) {
             long now = SystemClock.uptimeMillis();
@@ -7452,6 +7664,7 @@ public final class CouiBrowserUiEnhancer {
          * - effDelta < 0 => scrolling UP toward top -> absorb <= 12dp thumb-lift micro-jitter, reveal at >= 28dp.
          */
         void onWebPageScrollChanged(int newScrollYPx, int oldScrollYPx) {
+            lastWebScrollYPx = Math.max(0, newScrollYPx);
             int effY = newScrollYPx - lastRawControlsOffset;
             int effDelta;
             if (lastEffYAtWebUpdate == Integer.MIN_VALUE) {
@@ -7546,6 +7759,7 @@ public final class CouiBrowserUiEnhancer {
                 View decor = (w != null) ? w.getDecorView() : null;
                 boolean onChromeUi = isPointInsideView(this, rx, ry)
                         || (flyoutOverlay != null && flyoutOverlay.isOpen())
+                        || (extensionQuickOverlay != null && extensionQuickOverlay.isOpen())
                         || isPointInsideView(cachedControlContainer, rx, ry)
                         || shouldForceShowBars(decor);
                 touchIgnoreGesture = onChromeUi;
@@ -7651,6 +7865,7 @@ public final class CouiBrowserUiEnhancer {
         private boolean shouldForceShowBars(View decor) {
             if (decor == null) return true;
             if (flyoutOverlay != null && flyoutOverlay.isOpen()) return true;
+            if (extensionQuickOverlay != null && extensionQuickOverlay.isOpen()) return true;
             View tabHolder = (cachedTabHolder != null && cachedTabHolder.isAttachedToWindow())
                     ? cachedTabHolder : decor.findViewById(ID_TAB_SWITCHER_HOLDER);
             if (tabHolder != null && tabHolder.getVisibility() == View.VISIBLE
@@ -7666,8 +7881,14 @@ public final class CouiBrowserUiEnhancer {
         }
 
         /** Called on every Chromium BrowserControlsManager.notifyControlOffsetChanged() scroll frame. */
-        void onChromiumControlsOffset(View controlContainer, int rawTopOffsetPx) {
+        void onChromiumControlsOffset(Object browserControlsManager, View controlContainer, int rawTopOffsetPx) {
             cachedControlContainer = controlContainer;
+            if (browserControlsManager != null) {
+                if (cachedBcmRef == null || cachedBcmRef.get() != browserControlsManager) {
+                    cachedBcmRef = new java.lang.ref.WeakReference<Object>(browserControlsManager);
+                }
+                ensureBcmReflection(browserControlsManager);
+            }
             long now = SystemClock.uptimeMillis();
             if (rawTopOffsetPx != lastRawControlsOffset) {
                 lastUserInteractionMs = now;
@@ -7680,14 +7901,32 @@ public final class CouiBrowserUiEnhancer {
                 controlsAccumUpPx = 0f;
                 lastRawControlsOffset = rawTopOffsetPx;
                 setBarsHiddenByScroll(false, "controls-forceShow");
-                if (Math.abs(controlContainer.getTranslationY() - currentTopTransY) > 0.5f) {
-                    controlContainer.setTranslationY(currentTopTransY);
-                }
+                applyClampedTopTranslation();
                 return;
             }
 
             int delta = rawTopOffsetPx - lastRawControlsOffset;
             lastRawControlsOffset = rawTopOffsetPx;
+            if (Math.abs(delta) > dp(activity, 24)) {
+                // Discontinuous compositor offset jump (e.g. navigation commit or state push):
+                // reset effective-Y baseline so onWebPageScrollChanged never misreads it as an opposite scroll!
+                lastEffYAtWebUpdate = Integer.MIN_VALUE;
+            }
+            int liveContentOff = getLiveContentOffsetPx();
+            if (lastContentOffSample < 0 || liveContentOff < lastContentOffSample) {
+                lastContentOffDecreaseMs = now;
+            }
+            lastContentOffSample = liveContentOff;
+
+            // Kill Chromium's post-collapse bounce (contentOff jumping 0 -> +13 -> 317 right after
+            // hitting 0 while barsHiddenByScroll == true and user is NOT scrolling upward).
+            if (barsHiddenByScroll && delta > 0 && lastScrollDir < 0 && !shouldForceShowBars(decor)
+                    && hideReassertCount < 3 && (now - lastPushHideMs >= 160L)) {
+                hideReassertCount++;
+                pushChromiumBrowserControls(true, false, false);
+                applyClampedTopTranslation();
+                return;
+            }
 
             // If the user's most recent scroll gesture was DOWNWARD (lastScrollDir < 0) and their finger is
             // NOT actively scrolling up, ANY positive delta (or bounce back to rawTopOffsetPx == 0)
@@ -7704,9 +7943,7 @@ public final class CouiBrowserUiEnhancer {
                 if (!syntheticSnapBack && lastScrollDir >= 0) {
                     setBarsHiddenByScroll(false, "controls-top");
                 }
-                if (Math.abs(controlContainer.getTranslationY() - currentTopTransY) > 0.5f) {
-                    controlContainer.setTranslationY(currentTopTransY);
-                }
+                applyClampedTopTranslation();
                 return;
             }
 
@@ -7730,22 +7967,25 @@ public final class CouiBrowserUiEnhancer {
                     setBarsHiddenByScroll(true, "controls-down");
                 }
             } else if (delta > 0 && !syntheticSnapBack && (activeFinger || lastScrollDir > 0)) {
-                // Scrolling up: enforce 12dp micro-jitter deadzone so finger lift never cancels hide
-                controlsAccumUpPx += delta;
-                if (controlsAccumUpPx > deadzone) {
-                    controlsAccumDownPx = 0f;
-                }
-                if (barsHiddenByScroll && controlsAccumUpPx >= revealThresh) {
+                // Never let a compositor offset jump immediately after a downward hide trigger cancel hiding!
+                if (barsHiddenByScroll && (now - lastHideTriggerMs < 450L || lastScrollDir < 0)) {
                     controlsAccumUpPx = 0f;
-                    controlsAccumDownPx = 0f;
-                    lastScrollDir = 1;
-                    setBarsHiddenByScroll(false, "controls-up");
+                } else {
+                    // Scrolling up: enforce 12dp micro-jitter deadzone so finger lift never cancels hide
+                    controlsAccumUpPx += delta;
+                    if (controlsAccumUpPx > deadzone) {
+                        controlsAccumDownPx = 0f;
+                    }
+                    if (barsHiddenByScroll && controlsAccumUpPx >= revealThresh) {
+                        controlsAccumUpPx = 0f;
+                        controlsAccumDownPx = 0f;
+                        lastScrollDir = 1;
+                        setBarsHiddenByScroll(false, "controls-up");
+                    }
                 }
             }
 
-            if (Math.abs(controlContainer.getTranslationY() - currentTopTransY) > 0.5f) {
-                controlContainer.setTranslationY(currentTopTransY);
-            }
+            applyClampedTopTranslation();
         }
 
         void setBarsHiddenByScroll(boolean hide) {
@@ -7755,9 +7995,24 @@ public final class CouiBrowserUiEnhancer {
         void setBarsHiddenByScroll(boolean hide, String reason) {
             if (this.barsHiddenByScroll == hide) return;
             this.barsHiddenByScroll = hide;
-            Log.i(TAG, "autoHide -> " + hide + " (" + reason + ") rawTop=" + lastRawControlsOffset);
+            hideReassertCount = 0;
+            Log.i(TAG, "autoHide -> " + hide + " (" + reason + ") rawTop=" + lastRawControlsOffset
+                    + " contentOff=" + getLiveContentOffsetPx() + " scrollY=" + lastWebScrollYPx);
+            boolean forceShown = !hide && ("web-reset-top".equals(reason)
+                    || "url-nav".equals(reason)
+                    || "controls-top".equals(reason)
+                    || reason.endsWith("-forceShow")
+                    || "direct".equals(reason));
+            pushChromiumBrowserControls(hide, true, forceShown);
+            removeCallbacks(verifyHiddenSettledRunnable);
+            if (hide) {
+                postDelayed(verifyHiddenSettledRunnable, 320L);
+            }
             if (hide && flyoutOverlay != null && flyoutOverlay.isOpen()) {
                 flyoutOverlay.dismiss();
+            }
+            if (hide && extensionQuickOverlay != null && extensionQuickOverlay.isOpen()) {
+                extensionQuickOverlay.dismiss();
             }
             final View cc = cachedControlContainer;
             if (!hide && cc != null && cc.getVisibility() == View.INVISIBLE) {
@@ -7766,7 +8021,7 @@ public final class CouiBrowserUiEnhancer {
             int headerH = (cc != null && cc.getHeight() > 0) ? cc.getHeight() : dp(activity, 108);
             int navH = (getHeight() > 0) ? getHeight() : (dp(activity, 58 + 10) + currentBottomPadPx);
 
-            final float startTop = currentTopTransY;
+            final float startTop = (cc != null) ? cc.getTranslationY() : currentTopTransY;
             final float endTop = hide ? -(headerH + dpF(activity, 12f)) : 0f;
             final float startBot = currentBotTransY;
             final float endBot = hide ? (navH + dpF(activity, 16f)) : 0f;
@@ -7784,7 +8039,7 @@ public final class CouiBrowserUiEnhancer {
                     currentTopTransY = startTop + (endTop - startTop) * f;
                     currentBotTransY = startBot + (endBot - startBot) * f;
                     if (cachedControlContainer != null) {
-                        cachedControlContainer.setTranslationY(currentTopTransY);
+                        cachedControlContainer.setTranslationY(computeClampedTopTransY());
                     }
                     setTranslationY(currentBotTransY);
                     blurController.update();
@@ -7886,6 +8141,7 @@ public final class CouiBrowserUiEnhancer {
                         centerPillView.invalidate();
                         rightCircleView.invalidate();
                         if (flyoutOverlay != null) flyoutOverlay.invalidateCard();
+                        if (extensionQuickOverlay != null) extensionQuickOverlay.invalidateCircle();
                     }
 
                     // Detect New Tab Page (NTP) so BOTH bottom nav bar & flyout menu get real vibrant frosted glass blur on NTP!
@@ -7901,6 +8157,7 @@ public final class CouiBrowserUiEnhancer {
                         centerPillView.invalidate();
                         rightCircleView.invalidate();
                         if (flyoutOverlay != null) flyoutOverlay.invalidateCard();
+                        if (extensionQuickOverlay != null) extensionQuickOverlay.invalidateCircle();
                     }
                     activeBackdropSource = inTabSwitcher ? tabHolder : (inNtp ? ntpContainer : null);
 
@@ -7927,10 +8184,20 @@ public final class CouiBrowserUiEnhancer {
                         CharSequence cs = cachedUrlBar.getText();
                         String urlStr = (cs != null) ? cs.toString() : "";
                         if (!urlStr.equals(lastObservedUrl)) {
+                            String prevBase = stripUrlFragment(lastObservedUrl);
+                            String nextBase = stripUrlFragment(urlStr);
+                            boolean navigatedToNewPage = !prevBase.isEmpty() && !nextBase.isEmpty() && !prevBase.equals(nextBase);
                             lastObservedUrl = urlStr;
                             cachedIsMediaUrl = isVideoMediaUrl(urlStr);
                             lastUserInteractionMs = now;
                             stateChanged = true;
+                            if (navigatedToNewPage) {
+                                lastEffYAtWebUpdate = Integer.MIN_VALUE;
+                                lastWebScrollYPx = 0;
+                                if (barsHiddenByScroll) {
+                                    setBarsHiddenByScroll(false, "url-nav");
+                                }
+                            }
                         }
                     }
 
@@ -7943,6 +8210,17 @@ public final class CouiBrowserUiEnhancer {
                         }
                         stateChanged = true;
                     }
+                    boolean extQuickOpen = (extensionQuickOverlay != null
+                            && (extensionQuickOverlay.isOpen() || extensionQuickOverlay.isAnimating()));
+                    if (extQuickOpen != lastExtQuickOpen) {
+                        lastExtQuickOpen = extQuickOpen;
+                        if (extQuickOpen) {
+                            lastUserInteractionMs = now;
+                            if (isInViewBackdropMode()) viewBackdropDirty = true;
+                        }
+                        stateChanged = true;
+                    }
+                    boolean anyOverlayOpen = flyoutOpen || extQuickOpen;
 
                     if (stateChanged || (now - lastVideoCheckMs >= 350L)) {
                         lastVideoCheckMs = now;
@@ -7963,11 +8241,11 @@ public final class CouiBrowserUiEnhancer {
                     // (Tab Switcher & NTP use real-time hardware RenderNode vibrant frosted blur instead!)
                     boolean suppressBlur = isFullscreen
                             || isInViewBackdropMode()
-                            || (!flyoutOpen && !urlFocused && (
+                            || (!anyOverlayOpen && !urlFocused && (
                                     cachedIsMediaUrl
                                     || (cachedMediaActive && (now - lastUserInteractionMs >= 1200L))
                                ));
-                    if (cachedMediaActive && !suppressBlur && !flyoutOpen && !urlFocused && !isInViewBackdropMode() && !isFullscreen) {
+                    if (cachedMediaActive && !suppressBlur && !anyOverlayOpen && !urlFocused && !isInViewBackdropMode() && !isFullscreen) {
                         removeCallbacks(mediaBlurRecheckRunnable);
                         long waitMs = Math.max(100L, 1250L - (now - lastUserInteractionMs));
                         postDelayed(mediaBlurRecheckRunnable, waitMs);
@@ -7978,9 +8256,22 @@ public final class CouiBrowserUiEnhancer {
                     if (barsHiddenByScroll && shouldForceShowBars(decor)) {
                         setBarsHiddenByScroll(false);
                     }
-                    if (cachedControlContainer != null
-                            && Math.abs(cachedControlContainer.getTranslationY() - currentTopTransY) > 0.5f) {
-                        cachedControlContainer.setTranslationY(currentTopTransY);
+                    // Only re-assert HIDDEN if Blink's contentOff has genuinely stalled (no decrease for >= 400ms)
+                    // so we NEVER interrupt an in-flight 200ms Blink collapse animation!
+                    if (barsHiddenByScroll && !shouldForceShowBars(decor) && !isInViewBackdropMode()) {
+                        int liveOff = getLiveContentOffsetPx();
+                        if (liveOff > 2 && hideReassertCount < 2
+                                && (now - lastPushHideMs >= 450L)
+                                && (now - lastContentOffDecreaseMs >= 350L)) {
+                            hideReassertCount++;
+                            pushChromiumBrowserControls(true, true, false);
+                        }
+                    }
+                    if (cachedControlContainer != null) {
+                        float clampedTopY = computeClampedTopTransY();
+                        if (Math.abs(cachedControlContainer.getTranslationY() - clampedTopY) > 0.5f) {
+                            cachedControlContainer.setTranslationY(clampedTopY);
+                        }
                     }
                     if (Math.abs(getTranslationY() - currentBotTransY) > 0.5f) {
                         setTranslationY(currentBotTransY);
@@ -8092,6 +8383,9 @@ public final class CouiBrowserUiEnhancer {
                     if (flyoutOverlay != null) {
                         flyoutOverlay.updateAnchorMargin(currentBottomPadPx + dp(v.getContext(), 58 + 10));
                     }
+                    if (extensionQuickOverlay != null) {
+                        extensionQuickOverlay.updateAnchorMargin(currentBottomPadPx + dp(v.getContext(), 58 + 14));
+                    }
                     return insets;
                 }
             });
@@ -8106,6 +8400,7 @@ public final class CouiBrowserUiEnhancer {
         @Override
         protected void onDetachedFromWindow() {
             removeCallbacks(mediaBlurRecheckRunnable);
+            removeCallbacks(verifyHiddenSettledRunnable);
             getViewTreeObserver().removeOnPreDrawListener(preDrawListener);
             blurController.releaseAll();
             super.onDetachedFromWindow();
@@ -8116,6 +8411,9 @@ public final class CouiBrowserUiEnhancer {
             this.hiddenByIme = hide;
             if (hide && flyoutOverlay != null && flyoutOverlay.isOpen()) {
                 flyoutOverlay.dismiss();
+            }
+            if (hide && extensionQuickOverlay != null && extensionQuickOverlay.isOpen()) {
+                extensionQuickOverlay.dismiss();
             }
             View[] pieces = {leftCircleView, centerPillView, rightCircleView};
             for (final View piece : pieces) {
@@ -8155,10 +8453,40 @@ public final class CouiBrowserUiEnhancer {
                 if (flyoutOverlay != null) {
                     flyoutOverlay.updateTheme(isDark);
                 }
+                if (extensionQuickOverlay != null) {
+                    extensionQuickOverlay.updateTheme(isDark);
+                }
             }
         }
 
+        private CouiExtensionQuickOverlay ensureExtensionQuickOverlay() {
+            ViewGroup content = activity.findViewById(android.R.id.content);
+            if (content == null) return null;
+            if (extensionQuickOverlay == null) {
+                View existing = content.findViewWithTag(EXTENSION_QUICK_TAG);
+                if (existing instanceof CouiExtensionQuickOverlay) {
+                    extensionQuickOverlay = (CouiExtensionQuickOverlay) existing;
+                    extensionQuickOverlay.setNavBar(this);
+                } else {
+                    extensionQuickOverlay = new CouiExtensionQuickOverlay(activity, isDark, blurController, this);
+                    extensionQuickOverlay.setTag(EXTENSION_QUICK_TAG);
+                    content.addView(extensionQuickOverlay, new FrameLayout.LayoutParams(
+                            ViewGroup.LayoutParams.MATCH_PARENT,
+                            ViewGroup.LayoutParams.MATCH_PARENT));
+                }
+            } else {
+                extensionQuickOverlay.setNavBar(this);
+            }
+            extensionQuickOverlay.updateTheme(isDark);
+            extensionQuickOverlay.updateAnchorMargin(currentBottomPadPx + dp(activity, 58 + 14));
+            extensionQuickOverlay.bringToFront();
+            return extensionQuickOverlay;
+        }
+
         private void toggleGlassFlyoutMenu() {
+            if (extensionQuickOverlay != null && extensionQuickOverlay.isOpen()) {
+                extensionQuickOverlay.dismiss();
+            }
             ViewGroup content = activity.findViewById(android.R.id.content);
             if (content == null) return;
             if (flyoutOverlay == null) {
@@ -8193,6 +8521,9 @@ public final class CouiBrowserUiEnhancer {
                 hideTopToolbarButtons(decor);
                 if (action != ACTION_MENU && flyoutOverlay != null && flyoutOverlay.isOpen()) {
                     flyoutOverlay.dismiss();
+                }
+                if (extensionQuickOverlay != null && extensionQuickOverlay.isOpen()) {
+                    extensionQuickOverlay.dismiss();
                 }
                 switch (action) {
                     case ACTION_BACK:
@@ -8250,21 +8581,38 @@ public final class CouiBrowserUiEnhancer {
             private float touchY = -1f;
             private float spotlightAlpha = 0f;
             private float menuMorph = 0f; // 0 = ≡ (Fluent navigation), 1 = × (Fluent dismiss) driven by Rive C++ state machine
-            private boolean longPressFired = false;
+            private boolean extGestureActive = false;
+            private boolean extMovedBeyondTap = false;
+            private float downRawX = 0f;
+            private float downRawY = 0f;
             private LinearGradient cachedSheen;
             private LinearGradient cachedRim;
             private int cachedW = -1, cachedH = -1;
             private boolean cachedDark = false;
             private final Paint iconFillPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-            private final Runnable longPressRunnable = new Runnable() {
+            private final Runnable holdRevealRunnable = new Runnable() {
                 @Override
                 public void run() {
-                    if (!isBack) {
-                        longPressFired = true;
-                        dispatchNavAction(ACTION_EXTENSIONS);
+                    if (!isBack && !extGestureActive && (flyoutOverlay == null || !flyoutOverlay.isOpen())) {
+                        beginExtensionQuickGesture(downRawX, downRawY);
                     }
                 }
             };
+
+            private void beginExtensionQuickGesture(float rawX, float rawY) {
+                extGestureActive = true;
+                removeCallbacks(holdRevealRunnable);
+                ViewParent parent = getParent();
+                if (parent != null) {
+                    parent.requestDisallowInterceptTouchEvent(true);
+                }
+                performCouiHaptic(this);
+                animate().scaleX(0.95f).scaleY(0.95f).setDuration(140).start();
+                CouiExtensionQuickOverlay ov = ensureExtensionQuickOverlay();
+                if (ov != null) {
+                    ov.showFromGesture(rawX, rawY, downRawX, downRawY);
+                }
+            }
 
             void setMenuMorphProgress(float m) {
                 if (!isBack && Math.abs(menuMorph - m) > 0.002f) {
@@ -8420,29 +8768,66 @@ public final class CouiBrowserUiEnhancer {
                 touchY = event.getY();
                 switch (event.getActionMasked()) {
                     case MotionEvent.ACTION_DOWN:
-                        longPressFired = false;
+                        extGestureActive = false;
+                        extMovedBeyondTap = false;
+                        downRawX = event.getRawX();
+                        downRawY = event.getRawY();
                         spotlightAlpha = 1f;
                         animate().scaleX(0.91f).scaleY(0.91f).setDuration(120).start();
+                        if (!isBack && (flyoutOverlay == null || !flyoutOverlay.isOpen())) {
+                            postDelayed(holdRevealRunnable, 220L);
+                        }
+                        invalidate();
+                        return true;
+                    case MotionEvent.ACTION_MOVE:
                         if (!isBack) {
-                            postDelayed(longPressRunnable, ViewConfiguration.getLongPressTimeout());
+                            float rx = event.getRawX();
+                            float ry = event.getRawY();
+                            float dyUp = downRawY - ry;
+                            float dx = Math.abs(rx - downRawX);
+                            if (!extGestureActive) {
+                                if ((flyoutOverlay == null || !flyoutOverlay.isOpen())
+                                        && dyUp >= dpF(getContext(), 14f)
+                                        && dyUp > dx * 1.05f) {
+                                    beginExtensionQuickGesture(rx, ry);
+                                } else if (dx > dpF(getContext(), 22f) || dyUp < -dpF(getContext(), 18f)) {
+                                    removeCallbacks(holdRevealRunnable);
+                                    extMovedBeyondTap = true;
+                                }
+                            }
+                            if (extGestureActive && extensionQuickOverlay != null) {
+                                extensionQuickOverlay.onGestureMove(rx, ry, downRawX, downRawY);
+                            }
                         }
                         invalidate();
                         return true;
                     case MotionEvent.ACTION_UP:
-                        removeCallbacks(longPressRunnable);
+                        removeCallbacks(holdRevealRunnable);
                         spotlightAlpha = 0f;
                         animate().scaleX(1f).scaleY(1f).setDuration(240)
                                 .setInterpolator(new OvershootInterpolator(1.25f)).start();
                         invalidate();
-                        if (!longPressFired) {
+                        if (!isBack && extGestureActive) {
+                            extGestureActive = false;
+                            if (extensionQuickOverlay != null) {
+                                extensionQuickOverlay.onGestureRelease(
+                                        event.getRawX(), event.getRawY(), downRawX, downRawY);
+                            }
+                        } else if (!extMovedBeyondTap) {
                             dispatchNavAction(isBack ? ACTION_BACK : ACTION_MENU);
                         }
                         return true;
                     case MotionEvent.ACTION_CANCEL:
-                        removeCallbacks(longPressRunnable);
+                        removeCallbacks(holdRevealRunnable);
                         spotlightAlpha = 0f;
                         animate().scaleX(1f).scaleY(1f).setDuration(200).start();
                         invalidate();
+                        if (!isBack && extGestureActive) {
+                            extGestureActive = false;
+                            if (extensionQuickOverlay != null) {
+                                extensionQuickOverlay.dismiss();
+                            }
+                        }
                         return true;
                 }
                 return super.onTouchEvent(event);
@@ -9374,6 +9759,584 @@ public final class CouiBrowserUiEnhancer {
                 p.setColor(isDark ? 0xEBFFFFFF : 0xFF191919);
                 float sz = Math.min(w, h) * 1.04f;
                 FluentIcons.drawCentered(c, fluentIconId, w * 0.5f, h * 0.5f, sz, p);
+            }
+        }
+    }
+
+    /**
+     * Liquid Glass Hold + Swipe-Up Floating Extension Circle Overlay (exact 58dp diameter match to rightCircleView).
+     * Combines ColorOS 17 SurfaceControl OplusBlurParam / RenderNode vibrant glass material with
+     * interruptible 120Hz spring detachment physics (fluid-kit / react-menu state machine:
+     * CLOSED -> OPENING -> OPEN -> CLOSING -> CLOSED) and Microsoft Fluent UI extension icon.
+     */
+    public static final class CouiExtensionQuickOverlay extends FrameLayout {
+        private static final int STATE_CLOSED = 0;
+        private static final int STATE_OPENING = 1;
+        private static final int STATE_OPEN = 2;
+        private static final int STATE_CLOSING = 3;
+
+        private final Activity activity;
+        private final SurfaceViewBlurController blurController;
+        private CouiLiquidGlassNavBar navBar;
+        private final ExtensionQuickCircleView circleView;
+        private final int circleSizePx;
+        private final float travelPx;
+        private boolean isDark;
+
+        private int menuState = STATE_CLOSED;
+        private boolean animRunning = false;
+        private boolean gestureHovered = false;
+        private boolean launching = false;
+        private long lastFrameNanos = 0L;
+
+        // 2nd-order interruptible springs (reveal, magnetic hover lift, elastic drag follow)
+        private float revealPos = 0f;
+        private float revealVel = 0f;
+        private float revealTarget = 0f;
+
+        private float hoverPos = 0f;
+        private float hoverVel = 0f;
+        private float hoverTarget = 0f;
+
+        private float dragOffsetY = 0f;
+        private float dragVelY = 0f;
+        private float dragTargetY = 0f;
+
+        // Clipped-out software ALPHA_8 circular drop shadow + fluid liquid-detachment specular neck
+        private Bitmap shadowBmp = null;
+        private int shadowBmpSize = -1;
+        private final Paint shadowDrawPaint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
+        private final Path shadowClipPath = new Path();
+        private final RectF shadowClipRect = new RectF();
+        private final Path tetherPath = new Path();
+        private final Paint tetherPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final int[] tmpLoc = new int[2];
+
+        private final Choreographer.FrameCallback springTick = new Choreographer.FrameCallback() {
+            @Override
+            public void doFrame(long frameTimeNanos) {
+                if (!animRunning) return;
+                float dt = (lastFrameNanos == 0L)
+                        ? 0.008f
+                        : Math.max(0.004f, Math.min(0.025f, (frameTimeNanos - lastFrameNanos) / 1_000_000_000f));
+                lastFrameNanos = frameTimeNanos;
+
+                // Reveal spring: lively fluid overshoot on open (zeta ~0.70), snappy clean close (zeta ~0.92)
+                float kRev = (revealTarget > 0.5f) ? 520f : 680f;
+                float cRev = (revealTarget > 0.5f) ? 32f : 48f;
+                float aRev = kRev * (revealTarget - revealPos) - cRev * revealVel;
+                revealVel += aRev * dt;
+                revealPos += revealVel * dt;
+
+                // Magnetic hover scale/glow spring
+                float aHov = 720f * (hoverTarget - hoverPos) - 42f * hoverVel;
+                hoverVel += aHov * dt;
+                hoverPos += hoverVel * dt;
+
+                // Elastic vertical drag follow spring
+                float aDrag = 560f * (dragTargetY - dragOffsetY) - 38f * dragVelY;
+                dragVelY += aDrag * dt;
+                dragOffsetY += dragVelY * dt;
+
+                applyTransforms();
+
+                boolean revSettled = Math.abs(revealTarget - revealPos) < 0.003f && Math.abs(revealVel) < 0.01f;
+                boolean hovSettled = Math.abs(hoverTarget - hoverPos) < 0.003f && Math.abs(hoverVel) < 0.01f;
+                boolean dragSettled = Math.abs(dragTargetY - dragOffsetY) < 0.25f && Math.abs(dragVelY) < 1.0f;
+
+                if (revSettled && hovSettled && dragSettled) {
+                    revealPos = revealTarget;
+                    revealVel = 0f;
+                    hoverPos = hoverTarget;
+                    hoverVel = 0f;
+                    dragOffsetY = dragTargetY;
+                    dragVelY = 0f;
+                    applyTransforms();
+                    animRunning = false;
+                    if (revealTarget < 0.5f) {
+                        menuState = STATE_CLOSED;
+                        launching = false;
+                        setVisibility(View.GONE);
+                        if (blurController != null) blurController.update();
+                    } else {
+                        menuState = STATE_OPEN;
+                    }
+                } else {
+                    Choreographer.getInstance().postFrameCallback(this);
+                }
+            }
+        };
+
+        public CouiExtensionQuickOverlay(Activity activity, boolean isDark,
+                SurfaceViewBlurController blurController, CouiLiquidGlassNavBar navBar) {
+            super(activity);
+            this.activity = activity;
+            this.isDark = isDark;
+            this.blurController = blurController;
+            this.navBar = navBar;
+            this.circleSizePx = dp(activity, 58);
+            this.travelPx = dpF(activity, 58f + 14f);
+
+            setVisibility(View.GONE);
+            setClickable(true);
+            setFocusable(true);
+            setFocusableInTouchMode(true);
+            setClipChildren(false);
+            setClipToPadding(false);
+            setBackgroundColor(Color.TRANSPARENT);
+
+            setOnClickListener(new OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    dismiss();
+                }
+            });
+
+            circleView = new ExtensionQuickCircleView(activity);
+            FrameLayout.LayoutParams clp = new FrameLayout.LayoutParams(
+                    circleSizePx, circleSizePx, Gravity.END | Gravity.BOTTOM);
+            clp.rightMargin = dp(activity, 16);
+            clp.bottomMargin = dp(activity, 24 + 58 + 14);
+            addView(circleView, clp);
+
+            if (blurController != null) {
+                blurController.setSlot(SurfaceViewBlurController.SLOT_EXTENSION, circleView, 0f, 10);
+            }
+        }
+
+        private void startSpringLoop() {
+            if (!animRunning) {
+                lastFrameNanos = 0L;
+                animRunning = true;
+                Choreographer.getInstance().postFrameCallback(springTick);
+            }
+        }
+
+        private void applyTransforms() {
+            int cw = circleView.getWidth();
+            int ch = circleView.getHeight();
+            if (cw > 0 && ch > 0) {
+                circleView.setPivotX(cw * 0.5f);
+                circleView.setPivotY(ch * 0.5f);
+            }
+            float clampedRev = Math.max(0f, revealPos);
+            float clampedHov = Math.max(0f, Math.min(1.25f, hoverPos));
+            float scale = (0.42f + 0.58f * clampedRev) * (1f + 0.09f * clampedHov);
+            float ty = (1f - revealPos) * travelPx - dpF(activity, 3.5f) * clampedHov + dragOffsetY;
+            float alpha = Math.max(0f, Math.min(1f, revealPos * 1.45f));
+
+            circleView.setScaleX(Math.max(0.05f, scale));
+            circleView.setScaleY(Math.max(0.05f, scale));
+            circleView.setTranslationY(ty);
+            circleView.setAlpha(alpha);
+            circleView.setHoverProgress(clampedHov);
+            circleView.invalidate();
+            if (blurController != null) {
+                blurController.update();
+            }
+            invalidate();
+        }
+
+        private void ensureCircleShadow(int size) {
+            if (size <= 0 || (shadowBmp != null && shadowBmpSize == size)) return;
+            int pad = dp(activity, 22);
+            int bs = size + pad * 2;
+            Bitmap bmp = Bitmap.createBitmap(bs, bs, Bitmap.Config.ALPHA_8);
+            Canvas c = new Canvas(bmp);
+            Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+            p.setColor(0xFF000000);
+            p.setMaskFilter(new BlurMaskFilter(dpF(activity, 14f), BlurMaskFilter.Blur.NORMAL));
+            float r = size * 0.5f;
+            c.drawCircle(pad + r, pad + r, r, p);
+            if (shadowBmp != null) shadowBmp.recycle();
+            shadowBmp = bmp;
+            shadowBmpSize = size;
+        }
+
+        @Override
+        protected void dispatchDraw(Canvas canvas) {
+            if (circleView != null && circleView.getVisibility() == View.VISIBLE && circleView.getAlpha() > 0.02f) {
+                int cw = circleView.getWidth();
+                int ch = circleView.getHeight();
+                if (cw > 0 && ch > 0) {
+                    float cl = circleView.getLeft() + circleView.getTranslationX();
+                    float ct = circleView.getTop() + circleView.getTranslationY();
+                    float cx = cl + cw * 0.5f;
+                    float cy = ct + ch * 0.5f;
+                    float sx = circleView.getScaleX();
+                    float sy = circleView.getScaleY();
+                    float r = Math.min(cw, ch) * 0.5f;
+                    float visAlpha = circleView.getAlpha();
+
+                    // 1. Clipped-out diffuse outer circular drop shadow (ZERO inner HWUI white-box cutout!)
+                    ensureCircleShadow(cw);
+                    if (shadowBmp != null) {
+                        int pad = dp(activity, 22);
+                        int baseAlpha = isDark ? 0x52 : 0x26;
+                        int a = Math.max(0, Math.min(255, Math.round(baseAlpha * visAlpha)));
+                        if (a > 0) {
+                            int save = canvas.save();
+                            canvas.scale(sx, sy, cx, cy);
+                            shadowClipPath.rewind();
+                            shadowClipRect.set(cl, ct, cl + cw, ct + ch);
+                            shadowClipPath.addOval(shadowClipRect, Path.Direction.CW);
+                            canvas.clipOutPath(shadowClipPath);
+                            shadowDrawPaint.setColorFilter(new PorterDuffColorFilter(
+                                    Color.argb(a, 0, 0, 0), PorterDuff.Mode.SRC_IN));
+                            canvas.drawBitmap(shadowBmp, cl - pad, ct - pad + dpF(activity, 4f), shadowDrawPaint);
+                            canvas.restoreToCount(save);
+                        }
+                    }
+
+                    // 2. Subtle liquid-glass surface-tension tether strictly during mid-emergence (0.08..0.82),
+                    //    vanishing cleanly to 0 once the floating circle detaches into its resting position!
+                    if (revealPos > 0.08f && revealPos < 0.82f) {
+                        float phase = (revealPos - 0.08f) / 0.74f; // 0..1
+                        float neckAlpha = (float) Math.sin(Math.PI * phase) * 0.34f * visAlpha;
+                        if (neckAlpha > 0.01f) {
+                            float originCy = circleView.getTop() + ch * 0.5f + travelPx;
+                            float topY = cy + r * sy * 0.62f;
+                            float botY = originCy - r * 0.62f;
+                            if (botY > topY + 2f) {
+                                float midY = (topY + botY) * 0.5f;
+                                float endHalfW = r * (0.48f - 0.18f * phase);
+                                float waistHalfW = r * Math.max(0.06f, 0.28f * (1f - phase));
+                                tetherPath.rewind();
+                                tetherPath.moveTo(cx - endHalfW, topY);
+                                tetherPath.quadTo(cx - waistHalfW, midY, cx - endHalfW, botY);
+                                tetherPath.lineTo(cx + endHalfW, botY);
+                                tetherPath.quadTo(cx + waistHalfW, midY, cx + endHalfW, topY);
+                                tetherPath.close();
+                                tetherPaint.setColor(isDark
+                                        ? Color.argb(Math.round(255 * neckAlpha), 220, 226, 240)
+                                        : Color.argb(Math.round(255 * neckAlpha), 255, 255, 255));
+                                canvas.drawPath(tetherPath, tetherPaint);
+                            }
+                        }
+                    }
+                }
+            }
+            super.dispatchDraw(canvas);
+        }
+
+        private boolean computeHoverHit(float rawX, float rawY, float downRawX, float downRawY) {
+            float targetCx;
+            float targetCy;
+            if (navBar != null && navBar.rightCircleView != null && navBar.rightCircleView.getWidth() > 0) {
+                navBar.rightCircleView.getLocationOnScreen(tmpLoc);
+                targetCx = tmpLoc[0] + navBar.rightCircleView.getWidth() * 0.5f;
+                targetCy = tmpLoc[1] + navBar.rightCircleView.getHeight() * 0.5f - travelPx;
+            } else {
+                targetCx = downRawX;
+                targetCy = downRawY - travelPx;
+            }
+            float dyUp = downRawY - rawY;
+            float dx = rawX - targetCx;
+            float dy = rawY - targetCy;
+            float dist = (float) Math.hypot(dx, dy);
+            return dist <= dpF(activity, 34f)
+                    || (rawY <= targetCy + dpF(activity, 32f)
+                        && dyUp >= dpF(activity, 44f)
+                        && Math.abs(dx) <= dpF(activity, 48f));
+        }
+
+        public void showFromGesture(float rawX, float rawY, float downRawX, float downRawY) {
+            launching = false;
+            menuState = STATE_OPENING;
+            setVisibility(View.VISIBLE);
+            requestFocus();
+            if (navBar != null) {
+                navBar.markViewBackdropDirty();
+            }
+            revealTarget = 1f;
+            if (revealPos < 0.05f) {
+                revealPos = 0.05f;
+                revealVel = 4.2f; // Crisp initial upward impulse out of rightCircleView
+            }
+            gestureHovered = computeHoverHit(rawX, rawY, downRawX, downRawY);
+            hoverTarget = gestureHovered ? 1f : 0f;
+            dragTargetY = 0f;
+            applyTransforms();
+            startSpringLoop();
+        }
+
+        public void onGestureMove(float rawX, float rawY, float downRawX, float downRawY) {
+            if (menuState == STATE_CLOSED || menuState == STATE_CLOSING) return;
+            boolean nowHover = computeHoverHit(rawX, rawY, downRawX, downRawY);
+            if (nowHover != gestureHovered) {
+                gestureHovered = nowHover;
+                hoverTarget = nowHover ? 1f : 0f;
+                if (nowHover) {
+                    performCouiHaptic(circleView);
+                }
+            }
+            // Soft elastic magnetic drag follow along Y while sliding up
+            float dyUp = downRawY - rawY;
+            float maxFollow = dpF(activity, 8f);
+            float norm = (dyUp - travelPx * 0.65f) / dpF(activity, 90f);
+            dragTargetY = -maxFollow * (float) Math.tanh(norm);
+            startSpringLoop();
+        }
+
+        public void onGestureRelease(float rawX, float rawY, float downRawX, float downRawY) {
+            dragTargetY = 0f;
+            boolean finalHover = gestureHovered || computeHoverHit(rawX, rawY, downRawX, downRawY);
+            gestureHovered = false;
+            if (finalHover) {
+                commitAndLaunch();
+            } else {
+                // Keep floating circle cleanly revealed in sticky tap-ready state (tap it to open Extensions,
+                // tap outside or press Back to dismiss).
+                hoverTarget = 0f;
+                revealTarget = 1f;
+                startSpringLoop();
+            }
+        }
+
+        private void commitAndLaunch() {
+            if (launching) return;
+            launching = true;
+            performCouiHaptic(circleView);
+            dismiss();
+            if (navBar != null) {
+                navBar.dispatchNavAction(CouiLiquidGlassNavBar.ACTION_EXTENSIONS);
+            }
+        }
+
+        public void dismiss() {
+            if (menuState == STATE_CLOSED || menuState == STATE_CLOSING) return;
+            menuState = STATE_CLOSING;
+            gestureHovered = false;
+            revealTarget = 0f;
+            hoverTarget = 0f;
+            dragTargetY = 0f;
+            startSpringLoop();
+        }
+
+        public boolean isOpen() {
+            return menuState == STATE_OPENING || menuState == STATE_OPEN;
+        }
+
+        public boolean isAnimating() {
+            return animRunning;
+        }
+
+        void setNavBar(CouiLiquidGlassNavBar nb) {
+            this.navBar = nb;
+        }
+
+        void invalidateCircle() {
+            if (circleView != null) circleView.invalidate();
+        }
+
+        public void updateAnchorMargin(int bottomMarginPx) {
+            FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) circleView.getLayoutParams();
+            if (lp != null && lp.bottomMargin != bottomMarginPx) {
+                lp.bottomMargin = bottomMarginPx;
+                circleView.setLayoutParams(lp);
+            }
+        }
+
+        public void updateTheme(boolean dark) {
+            if (this.isDark != dark) {
+                this.isDark = dark;
+                circleView.invalidate();
+                invalidate();
+            }
+        }
+
+        @Override
+        public boolean dispatchKeyEvent(KeyEvent event) {
+            if (isOpen() && event.getKeyCode() == KeyEvent.KEYCODE_BACK
+                    && event.getAction() == KeyEvent.ACTION_UP) {
+                dismiss();
+                return true;
+            }
+            return super.dispatchKeyEvent(event);
+        }
+
+        @Override
+        protected void onDetachedFromWindow() {
+            if (animRunning) {
+                animRunning = false;
+                Choreographer.getInstance().removeFrameCallback(springTick);
+            }
+            if (shadowBmp != null) {
+                shadowBmp.recycle();
+                shadowBmp = null;
+                shadowBmpSize = -1;
+            }
+            super.onDetachedFromWindow();
+        }
+
+        /**
+         * Detached 58dp x 58dp Liquid Glass Floating Extension Circle (exact diameter match to AccessoryCircleView).
+         */
+        private final class ExtensionQuickCircleView extends View {
+            private final Paint surfacePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+            private final Paint sheenPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+            private final Paint borderPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+            private final Paint spotlightPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+            private final Paint iconFillPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+            private final RectF circleRect = new RectF();
+            private LinearGradient cachedSheen;
+            private LinearGradient cachedRim;
+            private int cachedW = -1, cachedH = -1;
+            private boolean cachedDark = false;
+            private float hoverProgress = 0f;
+            private float touchX = -1f, touchY = -1f;
+            private boolean pressedInside = false;
+
+            ExtensionQuickCircleView(Context ctx) {
+                super(ctx);
+                setBackground(null);
+                setElevation(0f);
+                setOutlineProvider(new ViewOutlineProvider() {
+                    @Override
+                    public void getOutline(View view, Outline outline) {
+                        int d = Math.min(view.getWidth(), view.getHeight());
+                        outline.setOval(0, 0, d, d);
+                        outline.setAlpha(0f);
+                    }
+                });
+                setClipToOutline(false);
+                borderPaint.setStyle(Paint.Style.STROKE);
+                iconFillPaint.setStyle(Paint.Style.FILL);
+            }
+
+            void setHoverProgress(float h) {
+                this.hoverProgress = Math.max(0f, Math.min(1.25f, h));
+            }
+
+            @Override
+            protected void onDraw(Canvas canvas) {
+                super.onDraw(canvas);
+                int w = getWidth();
+                int h = getHeight();
+                if (w <= 0 || h <= 0) return;
+
+                float radius = Math.min(w, h) * 0.5f;
+                circleRect.set(0.75f, 0.75f, w - 0.75f, h - 0.75f);
+
+                // 1. Real 120fps hardware Liquid Glass blur (SurfaceControl OplusBlurParam over webpages,
+                //    or vibrant RenderNode backdrop blur over NTP & Tab Switcher — matching rightCircleView 1:1!)
+                boolean viewBlur = (navBar != null && navBar.drawViewBackdropBlur(canvas, this, circleRect, radius));
+                boolean realBlur = viewBlur || ((navBar == null || !navBar.isInViewBackdropMode())
+                        && blurController != null && blurController.isBlurActive());
+                float hov = Math.min(1f, hoverProgress);
+                if (realBlur) {
+                    if (isDark) {
+                        int a = Math.round(0x64 + 0x18 * hov);
+                        surfacePaint.setColor(Color.argb(a, 0x20, 0x22, 0x28));
+                    } else {
+                        int a = Math.round(0x56 + 0x20 * hov);
+                        surfacePaint.setColor(Color.argb(a, 0xFF, 0xFF, 0xFF));
+                    }
+                } else {
+                    surfacePaint.setColor(isDark ? 0xD81E1E20 : 0xEBF8F9FB);
+                }
+                canvas.drawRoundRect(circleRect, radius, radius, surfacePaint);
+
+                if (w != cachedW || h != cachedH || isDark != cachedDark) {
+                    cachedW = w;
+                    cachedH = h;
+                    cachedDark = isDark;
+                    cachedSheen = new LinearGradient(
+                            0, 0, w * 0.55f, h,
+                            isDark
+                                    ? new int[]{0x2CFFFFFF, 0x08FFFFFF, 0x10000000}
+                                    : new int[]{0x66FFFFFF, 0x1AFFFFFF, 0x16FFFFFF},
+                            new float[]{0f, 0.52f, 1f},
+                            Shader.TileMode.CLAMP
+                    );
+                    cachedRim = new LinearGradient(
+                            0, 0, w, h,
+                            isDark
+                                    ? new int[]{0x84FFFFFF, 0x26FFFFFF, 0x58FFFFFF}
+                                    : new int[]{0xFFFFFFFF, 0x62FFFFFF, 0xF2FFFFFF},
+                            new float[]{0f, 0.5f, 1f},
+                            Shader.TileMode.CLAMP
+                    );
+                }
+                sheenPaint.setShader(cachedSheen);
+                canvas.drawRoundRect(circleRect, radius, radius, sheenPaint);
+
+                // 2. Magnetic hover / press specular Liquid Glass spotlight
+                if (hov > 0.01f) {
+                    float sx = (touchX >= 0f) ? touchX : (w * 0.5f);
+                    float sy = (touchY >= 0f) ? touchY : (h * 0.42f);
+                    float spotR = dpF(getContext(), 44f);
+                    int spotCol = Color.argb(Math.round((isDark ? 76 : 72) * hov), 255, 255, 255);
+                    RadialGradient rg = new RadialGradient(
+                            sx, sy, spotR,
+                            new int[]{spotCol, 0x00FFFFFF},
+                            new float[]{0f, 1f},
+                            Shader.TileMode.CLAMP
+                    );
+                    spotlightPaint.setShader(rg);
+                    canvas.drawRoundRect(circleRect, radius, radius, spotlightPaint);
+                }
+
+                // 3. Outer subtle hairline contour + crisp luminous specular rim
+                borderPaint.setShader(null);
+                borderPaint.setStrokeWidth(dpF(getContext(), 0.6f));
+                borderPaint.setColor(isDark ? 0x28FFFFFF : 0x14000000);
+                canvas.drawRoundRect(circleRect, radius, radius, borderPaint);
+
+                circleRect.inset(dpF(getContext(), 0.8f), dpF(getContext(), 0.8f));
+                borderPaint.setStrokeWidth(dpF(getContext(), 1.15f + 0.35f * hov));
+                borderPaint.setShader(cachedRim);
+                canvas.drawRoundRect(circleRect, radius - dpF(getContext(), 0.8f),
+                        radius - dpF(getContext(), 0.8f), borderPaint);
+
+                // 4. Official Microsoft Fluent UI Extension Icon (fluent:puzzle-piece-24-regular)
+                //    Exact 23.0dp optical scale matching leftCircleView (Back) & rightCircleView (Menu)
+                iconFillPaint.setColor(isDark ? 0xF5FFFFFF : 0xFF141414);
+                FluentIcons.drawCentered(canvas, FluentIcons.EXTENSIONS,
+                        w * 0.5f, h * 0.5f, dpF(getContext(), 23.0f), iconFillPaint);
+            }
+
+            @Override
+            public boolean onTouchEvent(MotionEvent event) {
+                touchX = event.getX();
+                touchY = event.getY();
+                switch (event.getActionMasked()) {
+                    case MotionEvent.ACTION_DOWN:
+                        pressedInside = true;
+                        hoverTarget = 1f;
+                        startSpringLoop();
+                        invalidate();
+                        return true;
+                    case MotionEvent.ACTION_MOVE:
+                        boolean inside = touchX >= -dpF(getContext(), 12f)
+                                && touchX <= getWidth() + dpF(getContext(), 12f)
+                                && touchY >= -dpF(getContext(), 12f)
+                                && touchY <= getHeight() + dpF(getContext(), 12f);
+                        pressedInside = inside;
+                        hoverTarget = inside ? 1f : 0f;
+                        startSpringLoop();
+                        invalidate();
+                        return true;
+                    case MotionEvent.ACTION_UP:
+                        touchX = -1f;
+                        touchY = -1f;
+                        if (pressedInside) {
+                            pressedInside = false;
+                            commitAndLaunch();
+                        } else {
+                            hoverTarget = 0f;
+                            startSpringLoop();
+                        }
+                        return true;
+                    case MotionEvent.ACTION_CANCEL:
+                        touchX = -1f;
+                        touchY = -1f;
+                        pressedInside = false;
+                        hoverTarget = 0f;
+                        startSpringLoop();
+                        return true;
+                }
+                return super.onTouchEvent(event);
             }
         }
     }
