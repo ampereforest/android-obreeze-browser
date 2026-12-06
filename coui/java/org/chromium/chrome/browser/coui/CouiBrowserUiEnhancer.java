@@ -84,6 +84,7 @@ import android.widget.CompoundButton;
 import android.widget.EdgeEffect;
 import android.widget.EditText;
 import android.widget.FrameLayout;
+import android.widget.HorizontalScrollView;
 import android.widget.ImageButton;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
@@ -222,6 +223,9 @@ public final class CouiBrowserUiEnhancer {
     private static final int ID_NTP_VOICE_BTN = 0x7f010e28;
     private static final int ID_NTP_MV_TILES_CONTAINER = 0x7f010845;
     private static final int ID_NTP_MV_TILES_LAYOUT = 0x7f010846;
+    private static final int ID_NTP_TILE_TEXT_CONTAINER = 0x7f010d38;
+    private static final int ID_NTP_TILE_HIGHLIGHT = 0x7f010d39;
+    private static final int ID_NTP_TILE_ICON = 0x7f010d3a;
     private static final int ID_NTP_TILE_ICON_BG = 0x7f010d3b;
     private static final int ID_NTP_TILE_TITLE = 0x7f010d3c;
     private static final int ID_CUSTOMIZE_BUTTON = 0x7f0103ab;
@@ -2124,32 +2128,54 @@ public final class CouiBrowserUiEnhancer {
             }
         }
 
-        // 4. Most Visited shortcuts card: 20dp squircle #FFFFFF / #1C1C1E with exact 16dp horizontal margins
+        // 4. Most Visited shortcuts: remove large rounded card container; render each shortcut inside
+        //    its own standalone 58dp floating Liquid Glass circle (matching bottom <- / ≡ buttons) with crisp logo & label.
         View mvCont = ntpContent != null ? ntpContent.findViewById(ID_NTP_MV_TILES_CONTAINER) : root.findViewById(ID_NTP_MV_TILES_CONTAINER);
         if (mvCont != null) {
+            if (ntpContent instanceof ViewGroup) {
+                ((ViewGroup) ntpContent).setClipChildren(false);
+                ((ViewGroup) ntpContent).setClipToPadding(false);
+            }
             int marginH = dp(activity, 16);
-            int mvTop = dp(activity, 20);
+            int mvTop = dp(activity, 14);
+            int mvBot = dp(activity, 8);
             ViewGroup.LayoutParams mlp = mvCont.getLayoutParams();
             if (mlp instanceof ViewGroup.MarginLayoutParams) {
                 ViewGroup.MarginLayoutParams mmlp = (ViewGroup.MarginLayoutParams) mlp;
-                if (mmlp.leftMargin != marginH || mmlp.rightMargin != marginH || mmlp.topMargin != mvTop) {
+                if (mmlp.leftMargin != marginH || mmlp.rightMargin != marginH || mmlp.topMargin != mvTop || mmlp.bottomMargin != mvBot) {
                     mmlp.leftMargin = marginH;
                     mmlp.rightMargin = marginH;
                     mmlp.topMargin = mvTop;
+                    mmlp.bottomMargin = mvBot;
                     mvCont.setLayoutParams(mmlp);
                 }
             }
-            String mvTag = "coui_ntp_mv_" + (isDark ? "d" : "l");
-            if (!mvTag.equals(mvCont.getTag())) {
-                GradientDrawable card = new GradientDrawable();
-                card.setShape(GradientDrawable.RECTANGLE);
-                card.setCornerRadius(dpF(activity, 20f));
-                card.setColor(cardCol);
-                mvCont.setBackground(card);
-                mvCont.setTag(mvTag);
+            int padTop = dp(activity, 10);
+            int padBot = dp(activity, 10);
+            if (mvCont.getPaddingLeft() != 0 || mvCont.getPaddingRight() != 0
+                    || mvCont.getPaddingTop() != padTop || mvCont.getPaddingBottom() != padBot) {
+                mvCont.setPadding(0, padTop, 0, padBot);
+            }
+            if (mvCont.getBackground() != null) {
+                mvCont.setBackground(null);
+            }
+            mvCont.setElevation(0f);
+            if (mvCont instanceof HorizontalScrollView) {
+                HorizontalScrollView hsv = (HorizontalScrollView) mvCont;
+                if (!hsv.isFillViewport()) hsv.setFillViewport(true);
+                hsv.setHorizontalScrollBarEnabled(false);
+                hsv.setOverScrollMode(View.OVER_SCROLL_NEVER);
             }
             if (mvCont instanceof ViewGroup) {
-                styleNtpTilesRecursive((ViewGroup) mvCont, activity, isDark, tileCircleCol, titleCol);
+                ViewGroup mvGroup = (ViewGroup) mvCont;
+                mvGroup.setClipChildren(false);
+                mvGroup.setClipToPadding(false);
+                View tilesLayout = mvCont.findViewById(ID_NTP_MV_TILES_LAYOUT);
+                if (tilesLayout instanceof ViewGroup) {
+                    styleNtpShortcutsRow(activity, (ViewGroup) tilesLayout, isDark, titleCol);
+                } else {
+                    styleNtpTilesRecursive(mvGroup, activity, isDark, tileCircleCol, titleCol);
+                }
             }
         }
     }
@@ -2248,28 +2274,365 @@ public final class CouiBrowserUiEnhancer {
         }
     }
 
+    /**
+     * Floating 58dp Liquid Glass circle drawable for NTP shortcut tiles (1:1 visual parity with bottom <- / ≡ buttons):
+     * luminous frosted glass fill + diagonal sheen + subtle outer hairline contour + crisp specular rim.
+     */
+    private static final class CouiNtpGlassCircleDrawable extends Drawable {
+        private final Context ctx;
+        private final boolean isDark;
+        private final Paint fillPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint sheenPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint borderPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final RectF rf = new RectF();
+        private LinearGradient cachedSheen;
+        private LinearGradient cachedRim;
+        private int lastW = -1, lastH = -1;
+
+        CouiNtpGlassCircleDrawable(Context ctx, boolean isDark) {
+            this.ctx = ctx;
+            this.isDark = isDark;
+            fillPaint.setStyle(Paint.Style.FILL);
+            sheenPaint.setStyle(Paint.Style.FILL);
+            borderPaint.setStyle(Paint.Style.STROKE);
+        }
+
+        @Override
+        public void draw(Canvas canvas) {
+            Rect b = getBounds();
+            int w = b.width();
+            int h = b.height();
+            if (w <= 0 || h <= 0) return;
+            float r = Math.min(w, h) * 0.5f;
+            rf.set(b.left + 0.75f, b.top + 0.75f, b.right - 0.75f, b.bottom - 0.75f);
+
+            if (w != lastW || h != lastH || cachedSheen == null || cachedRim == null) {
+                lastW = w;
+                lastH = h;
+                cachedSheen = new LinearGradient(
+                        b.left, b.top, b.left + w * 0.55f, b.bottom,
+                        isDark
+                                ? new int[]{0x26FFFFFF, 0x06FFFFFF, 0x0E000000}
+                                : new int[]{0x76FFFFFF, 0x1CFFFFFF, 0x12DCE4F0},
+                        new float[]{0f, 0.52f, 1f},
+                        Shader.TileMode.CLAMP);
+                cachedRim = new LinearGradient(
+                        b.left, b.top, b.right, b.bottom,
+                        isDark
+                                ? new int[]{0x74FFFFFF, 0x22FFFFFF, 0x4EFFFFFF}
+                                : new int[]{0xFFFFFFFF, 0x62FFFFFF, 0xF2FFFFFF},
+                        new float[]{0f, 0.5f, 1f},
+                        Shader.TileMode.CLAMP);
+            }
+
+            // Luminous Liquid Glass fill matching AccessoryCircleView surface 1:1 in Light & Dark mode
+            fillPaint.setColor(isDark ? 0xD816161A : 0xF0FFFFFF);
+            canvas.drawRoundRect(rf, r, r, fillPaint);
+
+            sheenPaint.setShader(cachedSheen);
+            canvas.drawRoundRect(rf, r, r, sheenPaint);
+
+            // Subtle outer hairline contour
+            borderPaint.setShader(null);
+            borderPaint.setStrokeWidth(dpF(ctx, 0.6f));
+            borderPaint.setColor(isDark ? 0x28FFFFFF : 0x14000000);
+            canvas.drawRoundRect(rf, r, r, borderPaint);
+
+            // Crisp luminous inner specular rim
+            float inset = dpF(ctx, 0.8f);
+            rf.inset(inset, inset);
+            borderPaint.setStrokeWidth(dpF(ctx, 1.15f));
+            borderPaint.setShader(cachedRim);
+            canvas.drawRoundRect(rf, Math.max(0f, r - inset), Math.max(0f, r - inset), borderPaint);
+        }
+
+        @Override public void setAlpha(int alpha) {}
+        @Override public void setColorFilter(ColorFilter cf) {}
+        @Override public int getOpacity() { return PixelFormat.TRANSLUCENT; }
+    }
+
+    private static void styleNtpShortcutsRow(Activity activity, ViewGroup tilesLayout, boolean isDark, int titleCol) {
+        if (tilesLayout.getBackground() != null) {
+            tilesLayout.setBackground(null);
+        }
+        tilesLayout.setClipChildren(false);
+        tilesLayout.setClipToPadding(false);
+        if (tilesLayout.getPaddingLeft() != 0 || tilesLayout.getPaddingRight() != 0
+                || tilesLayout.getPaddingTop() != 0 || tilesLayout.getPaddingBottom() != 0) {
+            tilesLayout.setPadding(0, 0, 0, 0);
+        }
+        int visibleTiles = 0;
+        for (int i = 0; i < tilesLayout.getChildCount(); i++) {
+            View child = tilesLayout.getChildAt(i);
+            if (child.getVisibility() == View.VISIBLE) visibleTiles++;
+        }
+        if (tilesLayout instanceof LinearLayout) {
+            LinearLayout ll = (LinearLayout) tilesLayout;
+            int wantGravity = (visibleTiles <= 4) ? Gravity.CENTER_HORIZONTAL : Gravity.START;
+            if ((ll.getGravity() & Gravity.HORIZONTAL_GRAVITY_MASK) != wantGravity) {
+                ll.setGravity(wantGravity);
+            }
+        }
+        DisplayMetrics dm = activity.getResources().getDisplayMetrics();
+        int screenW = dm.widthPixels;
+        ViewParent mvP = tilesLayout.getParent();
+        int measuredRowW = (mvP instanceof View)
+                ? (((View) mvP).getWidth() - ((View) mvP).getPaddingLeft() - ((View) mvP).getPaddingRight())
+                : 0;
+        int availW = (measuredRowW > dp(activity, 200))
+                ? measuredRowW
+                : Math.max(dp(activity, 280), screenW - dp(activity, 32));
+        int tileW = (visibleTiles >= 1 && visibleTiles <= 4)
+                ? (availW / 4)
+                : dp(activity, 84);
+        int tileMinH = dp(activity, 98);
+        int tileGap = (visibleTiles > 4) ? dp(activity, 4) : 0;
+
+        for (int i = 0; i < tilesLayout.getChildCount(); i++) {
+            View tile = tilesLayout.getChildAt(i);
+            if (tile.getVisibility() != View.VISIBLE) continue;
+            if (tile.getBackground() != null) {
+                tile.setBackground(null);
+            }
+            if (tile.getPaddingLeft() != 0 || tile.getPaddingRight() != 0
+                    || tile.getPaddingTop() != 0 || tile.getPaddingBottom() != 0) {
+                tile.setPadding(0, 0, 0, 0);
+            }
+            if (tile.getMinimumHeight() != tileMinH) {
+                tile.setMinimumHeight(tileMinH);
+            }
+            if (tile instanceof ViewGroup) {
+                ViewGroup tvg = (ViewGroup) tile;
+                tvg.setClipChildren(false);
+                tvg.setClipToPadding(false);
+                ViewGroup.LayoutParams tlp = tile.getLayoutParams();
+                if (tlp != null) {
+                    boolean dirty = (tlp.width != tileW || tlp.height != ViewGroup.LayoutParams.WRAP_CONTENT);
+                    tlp.width = tileW;
+                    tlp.height = ViewGroup.LayoutParams.WRAP_CONTENT;
+                    if (tlp instanceof ViewGroup.MarginLayoutParams) {
+                        ViewGroup.MarginLayoutParams mlp = (ViewGroup.MarginLayoutParams) tlp;
+                        int wantRight = (i < tilesLayout.getChildCount() - 1) ? tileGap : 0;
+                        if (mlp.leftMargin != 0 || mlp.rightMargin != wantRight
+                                || mlp.topMargin != 0 || mlp.bottomMargin != 0) {
+                            mlp.leftMargin = 0;
+                            mlp.rightMargin = wantRight;
+                            mlp.topMargin = 0;
+                            mlp.bottomMargin = 0;
+                            dirty = true;
+                        }
+                    }
+                    if (dirty) tile.setLayoutParams(tlp);
+                }
+                styleNtpSingleTile(tvg, activity, isDark, titleCol);
+            }
+        }
+    }
+
+    private static void styleNtpSingleTile(ViewGroup tile, Context ctx, boolean isDark, int titleCol) {
+        final int circlePx = dp(ctx, 58);
+        final int circleTop = dp(ctx, 6);
+        final int iconPx = dp(ctx, 28);
+        final int iconTop = circleTop + (circlePx - iconPx) / 2;
+        final int titleTop = circleTop + circlePx + dp(ctx, 10);
+        final String circleTag = "coui_ntp_glass_circle_v3_" + (isDark ? "d" : "l");
+
+        View iconBg = tile.findViewById(ID_NTP_TILE_ICON_BG);
+        if (iconBg != null) {
+            ViewGroup.LayoutParams blp = iconBg.getLayoutParams();
+            if (blp != null) {
+                boolean dirty = (blp.width != circlePx || blp.height != circlePx);
+                blp.width = circlePx;
+                blp.height = circlePx;
+                if (blp instanceof FrameLayout.LayoutParams) {
+                    FrameLayout.LayoutParams flp = (FrameLayout.LayoutParams) blp;
+                    if (flp.gravity != (Gravity.TOP | Gravity.CENTER_HORIZONTAL)
+                            || flp.topMargin != circleTop || flp.leftMargin != 0 || flp.rightMargin != 0) {
+                        flp.gravity = Gravity.TOP | Gravity.CENTER_HORIZONTAL;
+                        flp.topMargin = circleTop;
+                        flp.leftMargin = 0;
+                        flp.rightMargin = 0;
+                        dirty = true;
+                    }
+                } else if (blp instanceof ViewGroup.MarginLayoutParams) {
+                    ViewGroup.MarginLayoutParams mlp = (ViewGroup.MarginLayoutParams) blp;
+                    if (mlp.topMargin != circleTop) {
+                        mlp.topMargin = circleTop;
+                        dirty = true;
+                    }
+                }
+                if (dirty) iconBg.setLayoutParams(blp);
+            }
+            if (!circleTag.equals(iconBg.getTag())) {
+                iconBg.setBackground(new CouiNtpGlassCircleDrawable(ctx, isDark));
+                if (iconBg instanceof ImageView) {
+                    ((ImageView) iconBg).setImageDrawable(null);
+                }
+                iconBg.setElevation(dpF(ctx, 10f));
+                if (Build.VERSION.SDK_INT >= 28) {
+                    iconBg.setOutlineSpotShadowColor(isDark ? 0x52000000 : 0x30000000);
+                    iconBg.setOutlineAmbientShadowColor(isDark ? 0x2E000000 : 0x1A000000);
+                }
+                iconBg.setOutlineProvider(new ViewOutlineProvider() {
+                    @Override
+                    public void getOutline(View view, Outline outline) {
+                        int d = Math.min(view.getWidth(), view.getHeight());
+                        if (d > 0) {
+                            outline.setOval(0, 0, d, d);
+                            outline.setAlpha(1.0f);
+                        }
+                    }
+                });
+                iconBg.setClipToOutline(false);
+                iconBg.setTag(circleTag);
+            }
+        }
+
+        View iconV = tile.findViewById(ID_NTP_TILE_ICON);
+        if (iconV != null) {
+            ViewGroup.LayoutParams ilp = iconV.getLayoutParams();
+            if (ilp != null) {
+                boolean dirty = (ilp.width != iconPx || ilp.height != iconPx);
+                ilp.width = iconPx;
+                ilp.height = iconPx;
+                if (ilp instanceof FrameLayout.LayoutParams) {
+                    FrameLayout.LayoutParams flp = (FrameLayout.LayoutParams) ilp;
+                    if (flp.gravity != (Gravity.TOP | Gravity.CENTER_HORIZONTAL)
+                            || flp.topMargin != iconTop || flp.leftMargin != 0 || flp.rightMargin != 0) {
+                        flp.gravity = Gravity.TOP | Gravity.CENTER_HORIZONTAL;
+                        flp.topMargin = iconTop;
+                        flp.leftMargin = 0;
+                        flp.rightMargin = 0;
+                        dirty = true;
+                    }
+                } else if (ilp instanceof ViewGroup.MarginLayoutParams) {
+                    ViewGroup.MarginLayoutParams mlp = (ViewGroup.MarginLayoutParams) ilp;
+                    if (mlp.topMargin != iconTop) {
+                        mlp.topMargin = iconTop;
+                        dirty = true;
+                    }
+                }
+                if (dirty) iconV.setLayoutParams(ilp);
+            }
+            // Sit cleanly above iconBg's 10dp elevation without casting a second shadow
+            iconV.setElevation(dpF(ctx, 11f));
+            iconV.setOutlineProvider(null);
+            if (iconV instanceof ImageView) {
+                ImageView iv = (ImageView) iconV;
+                if (iv.getScaleType() != ImageView.ScaleType.FIT_CENTER) {
+                    iv.setScaleType(ImageView.ScaleType.FIT_CENTER);
+                }
+            }
+        }
+
+        View hlV = tile.findViewById(ID_NTP_TILE_HIGHLIGHT);
+        if (hlV != null) {
+            ViewGroup.LayoutParams hlp = hlV.getLayoutParams();
+            if (hlp != null) {
+                boolean dirty = (hlp.width != circlePx || hlp.height != circlePx);
+                hlp.width = circlePx;
+                hlp.height = circlePx;
+                if (hlp instanceof FrameLayout.LayoutParams) {
+                    FrameLayout.LayoutParams flp = (FrameLayout.LayoutParams) hlp;
+                    if (flp.gravity != (Gravity.TOP | Gravity.CENTER_HORIZONTAL)
+                            || flp.topMargin != circleTop || flp.leftMargin != 0 || flp.rightMargin != 0) {
+                        flp.gravity = Gravity.TOP | Gravity.CENTER_HORIZONTAL;
+                        flp.topMargin = circleTop;
+                        flp.leftMargin = 0;
+                        flp.rightMargin = 0;
+                        dirty = true;
+                    }
+                }
+                if (dirty) hlV.setLayoutParams(hlp);
+            }
+            hlV.setElevation(dpF(ctx, 11.5f));
+            hlV.setOutlineProvider(null);
+            String hlTag = "coui_ntp_tile_hl_" + (isDark ? "d" : "l");
+            if (!hlTag.equals(hlV.getTag())) {
+                GradientDrawable mask = new GradientDrawable();
+                mask.setShape(GradientDrawable.OVAL);
+                mask.setColor(Color.WHITE);
+                RippleDrawable rip = new RippleDrawable(
+                        ColorStateList.valueOf(isDark ? 0x24FFFFFF : 0x14000000), null, mask);
+                hlV.setBackground(rip);
+                hlV.setTag(hlTag);
+            }
+        }
+
+        View textCont = tile.findViewById(ID_NTP_TILE_TEXT_CONTAINER);
+        if (textCont != null) {
+            ViewGroup.LayoutParams clp = textCont.getLayoutParams();
+            if (clp instanceof ViewGroup.MarginLayoutParams) {
+                ViewGroup.MarginLayoutParams cmlp = (ViewGroup.MarginLayoutParams) clp;
+                int wantBot = dp(ctx, 4);
+                if (cmlp.topMargin != titleTop || cmlp.bottomMargin != wantBot) {
+                    cmlp.topMargin = titleTop;
+                    cmlp.bottomMargin = wantBot;
+                    textCont.setLayoutParams(cmlp);
+                }
+            }
+            if (textCont.getPaddingTop() != 0 || textCont.getPaddingBottom() != 0) {
+                textCont.setPadding(textCont.getPaddingLeft(), 0, textCont.getPaddingRight(), 0);
+            }
+        }
+
+        View titleV = tile.findViewById(ID_NTP_TILE_TITLE);
+        if (titleV instanceof TextView) {
+            TextView tv = (TextView) titleV;
+            if (tv.getCurrentTextColor() != titleCol) {
+                tv.setTextColor(titleCol);
+            }
+            tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
+            tv.setIncludeFontPadding(false);
+            tv.setGravity(Gravity.CENTER_HORIZONTAL);
+            tv.setSingleLine(true);
+            tv.setMaxLines(1);
+            tv.setEllipsize(TextUtils.TruncateAt.END);
+            int padH = dp(ctx, 3);
+            if (tv.getPaddingLeft() != padH || tv.getPaddingRight() != padH
+                    || tv.getPaddingTop() != 0 || tv.getPaddingBottom() != 0) {
+                tv.setPadding(padH, 0, padH, 0);
+            }
+            ViewGroup.LayoutParams tlp = tv.getLayoutParams();
+            if (textCont != null && tv.getParent() == textCont) {
+                if (tlp instanceof ViewGroup.MarginLayoutParams) {
+                    ViewGroup.MarginLayoutParams mlp = (ViewGroup.MarginLayoutParams) tlp;
+                    if (mlp.topMargin != 0 || mlp.bottomMargin != 0) {
+                        mlp.topMargin = 0;
+                        mlp.bottomMargin = 0;
+                        tv.setLayoutParams(mlp);
+                    }
+                }
+            } else if (tlp instanceof FrameLayout.LayoutParams) {
+                FrameLayout.LayoutParams flp = (FrameLayout.LayoutParams) tlp;
+                if (flp.topMargin != titleTop || flp.gravity != (Gravity.TOP | Gravity.CENTER_HORIZONTAL)
+                        || flp.width != ViewGroup.LayoutParams.MATCH_PARENT) {
+                    flp.width = ViewGroup.LayoutParams.MATCH_PARENT;
+                    flp.gravity = Gravity.TOP | Gravity.CENTER_HORIZONTAL;
+                    flp.topMargin = titleTop;
+                    flp.leftMargin = 0;
+                    flp.rightMargin = 0;
+                    tv.setLayoutParams(flp);
+                }
+            } else if (tlp instanceof ViewGroup.MarginLayoutParams) {
+                ViewGroup.MarginLayoutParams mlp = (ViewGroup.MarginLayoutParams) tlp;
+                if (mlp.topMargin != titleTop) {
+                    mlp.topMargin = titleTop;
+                    tv.setLayoutParams(mlp);
+                }
+            }
+        }
+    }
+
     private static void styleNtpTilesRecursive(ViewGroup vg, Context ctx, boolean isDark, int circleCol, int titleCol) {
-        String circleTag = "coui_tile_bg_" + (isDark ? "d" : "l");
+        if (vg.findViewById(ID_NTP_TILE_ICON_BG) != null && vg.findViewById(ID_NTP_TILE_TITLE) != null
+                && vg.getId() != ID_NTP_MV_TILES_CONTAINER && vg.getId() != ID_NTP_MV_TILES_LAYOUT) {
+            styleNtpSingleTile(vg, ctx, isDark, titleCol);
+            return;
+        }
         for (int i = 0; i < vg.getChildCount(); i++) {
             View c = vg.getChildAt(i);
-            int id = c.getId();
-            if (id == ID_NTP_TILE_ICON_BG) {
-                if (!circleTag.equals(c.getTag())) {
-                    GradientDrawable gd = new GradientDrawable();
-                    gd.setShape(GradientDrawable.OVAL);
-                    gd.setColor(circleCol);
-                    c.setBackground(gd);
-                    if (c instanceof ImageView) {
-                        ((ImageView) c).setImageDrawable(null);
-                    }
-                    c.setTag(circleTag);
-                }
-            } else if (id == ID_NTP_TILE_TITLE && c instanceof TextView) {
-                TextView tv = (TextView) c;
-                if (tv.getCurrentTextColor() != titleCol) {
-                    tv.setTextColor(titleCol);
-                }
-            } else if (c instanceof ViewGroup) {
+            if (c instanceof ViewGroup) {
                 styleNtpTilesRecursive((ViewGroup) c, ctx, isDark, circleCol, titleCol);
             }
         }
@@ -10613,11 +10976,16 @@ public final class CouiBrowserUiEnhancer {
         private static final int STATE_OPEN = 2;
         private static final int STATE_CLOSING = 3;
 
+        private static final int BAND_SWIPE_NONE = 0;
+        private static final int BAND_SWIPE_EXPANDING = 1;
+        private static final int BAND_SWIPE_COLLAPSING = 2;
+
         private final Activity activity;
         private final SurfaceViewBlurController blurController;
         private CouiLiquidGlassNavBar navBar;
         private final ExtensionQuickCircleView circleView;
         private final int circleSizePx;
+        private final int bandTouchSlop;
         private final float travelPx;
         private boolean isDark;
 
@@ -10627,6 +10995,17 @@ public final class CouiBrowserUiEnhancer {
         private boolean expanded = false;
         private boolean launching = false;
         private long lastFrameNanos = 0L;
+
+        // Horizontal-band swipe-LEFT (expand circle -> pill) & swipe-RIGHT (collapse pill -> circle) state
+        private int bandSwipeMode = BAND_SWIPE_NONE;
+        private float bandDownX = 0f, bandDownY = 0f;
+        private float bandLastX = 0f;
+        private long bandLastTimeMs = 0L;
+        private float bandVelX = 0f; // px/sec
+        private float bandTopCached = 0f, bandBotCached = 0f;
+        private boolean bandDownInYBand = false;
+        private boolean bandDownOnCircle = false;
+        private boolean bandMovedBeyondSlop = false;
 
         // Installed extensions dynamically loaded when expanding
         private final List<ExtItem> extItems = new ArrayList<>();
@@ -10741,6 +11120,7 @@ public final class CouiBrowserUiEnhancer {
             this.blurController = blurController;
             this.navBar = navBar;
             this.circleSizePx = dp(activity, 58);
+            this.bandTouchSlop = Math.max(dp(activity, 8), ViewConfiguration.get(activity).getScaledTouchSlop());
             this.expandedWidthPx = this.circleSizePx;
             this.travelPx = dpF(activity, 58f + 14f);
 
@@ -10751,13 +11131,6 @@ public final class CouiBrowserUiEnhancer {
             setClipChildren(false);
             setClipToPadding(false);
             setBackgroundColor(Color.TRANSPARENT);
-
-            setOnClickListener(new OnClickListener() {
-                @Override
-                public void onClick(View v) {
-                    dismiss();
-                }
-            });
 
             circleView = new ExtensionQuickCircleView(activity);
             FrameLayout.LayoutParams clp = new FrameLayout.LayoutParams(
@@ -10886,6 +11259,7 @@ public final class CouiBrowserUiEnhancer {
         public void showFromGesture(float rawX, float rawY, float downRawX, float downRawY) {
             launching = false;
             expanded = false;
+            bandSwipeMode = BAND_SWIPE_NONE;
             expandPos = 0f;
             expandVel = 0f;
             expandTarget = 0f;
@@ -10934,21 +11308,19 @@ public final class CouiBrowserUiEnhancer {
             dragTargetY = 0f;
             gestureHovered = false;
             // Land cleanly in sticky State 1 (floating 58dp Liquid Glass Extension circle above ≡).
-            // Tapping the circle morphs it smoothly into State 2 (Unified Expandable Extension Pill)!
+            // Swiping LEFT on the circle smoothly expands into State 2 (Unified Expandable Extension Pill),
+            // and swiping RIGHT along the pill's horizontal band smoothly collapses it back to State 1.
             hoverTarget = 0f;
             revealTarget = 1f;
             startSpringLoop();
         }
 
-        private void expandToUnifiedPill() {
-            if (launching) return;
+        private boolean prepareExpandedMetrics() {
             List<ExtItem> fresh = queryInstalledExtensions(activity);
             extItems.clear();
             extItems.addAll(fresh);
             if (extItems.isEmpty()) {
-                // Zero installed extensions -> open chrome://extensions/ directly
-                openExtensionsPage();
-                return;
+                return false;
             }
             int screenW = getWidth() > 0 ? getWidth() : activity.getResources().getDisplayMetrics().widthPixels;
             int maxPillW = Math.max(circleSizePx * 2, screenW - dp(activity, 32));
@@ -10957,9 +11329,27 @@ public final class CouiBrowserUiEnhancer {
             int divGap = dp(activity, 6);
             int desiredW = leftPad + extItems.size() * slotW + divGap + circleSizePx;
             expandedWidthPx = Math.min(maxPillW, Math.max(circleSizePx + dp(activity, 68), desiredW));
+            return true;
+        }
+
+        private void expandToUnifiedPill() {
+            if (launching) return;
+            if (!prepareExpandedMetrics()) {
+                // Zero installed extensions -> open chrome://extensions/ directly
+                openExtensionsPage();
+                return;
+            }
+            commitExpandToUnifiedPill(0f);
+        }
+
+        private void commitExpandToUnifiedPill(float dragVelXPxPerSec) {
             expanded = true;
             expandTarget = 1f;
             hoverTarget = 0f;
+            float span = Math.max(dpF(activity, 72f), expandedWidthPx - circleSizePx);
+            if (dragVelXPxPerSec < 0f) {
+                expandVel = Math.max(expandVel, Math.min(8.5f, (-dragVelXPxPerSec) / span));
+            }
             circleView.resetScrollAndPress();
             if (navBar != null) {
                 navBar.markViewBackdropDirty();
@@ -10970,6 +11360,204 @@ public final class CouiBrowserUiEnhancer {
             removeCallbacks(asyncIconRefreshRunnable);
             postDelayed(asyncIconRefreshRunnable, 180L);
             postDelayed(asyncIconRefreshRunnable, 450L);
+        }
+
+        private void collapseToExtensionCircle(float dragVelXPxPerSec) {
+            if (!expanded && expandTarget < 0.5f) return;
+            removeCallbacks(asyncIconRefreshRunnable);
+            expanded = false;
+            expandTarget = 0f;
+            revealTarget = 1f;
+            hoverTarget = 0f;
+            float span = Math.max(dpF(activity, 72f), expandedWidthPx - circleSizePx);
+            if (dragVelXPxPerSec > 0f) {
+                expandVel = Math.min(expandVel, -Math.min(8.5f, dragVelXPxPerSec / span));
+            }
+            circleView.resetScrollAndPress();
+            if (navBar != null) {
+                navBar.markViewBackdropDirty();
+            }
+            performCouiHaptic(circleView);
+            startSpringLoop();
+        }
+
+        private void stopSpringForInteractiveDrag() {
+            if (animRunning) {
+                animRunning = false;
+                Choreographer.getInstance().removeFrameCallback(springTick);
+            }
+            expandVel = 0f;
+            hoverPos = 0f;
+            hoverVel = 0f;
+            hoverTarget = 0f;
+        }
+
+        private void updateBandMetricsFromCircle() {
+            float yPad = dpF(activity, 12f);
+            bandTopCached = circleView.getTop() + circleView.getTranslationY() - yPad;
+            bandBotCached = circleView.getBottom() + circleView.getTranslationY() + yPad;
+        }
+
+        private boolean canStartBandCollapse(float downX, float curY, float dx, float dy) {
+            if (!expanded || !bandDownInYBand) return false;
+            float ySlop = dpF(activity, 18f);
+            if (curY < bandTopCached - ySlop || curY > bandBotCached + ySlop) return false;
+            if (dx <= bandTouchSlop || Math.abs(dx) <= Math.abs(dy) * 1.35f) return false;
+            // If many extensions are scrolled right, let the strip scroll back to 0 before collapsing
+            if (circleView.hasScrollOffset()
+                    && downX >= circleView.getLeft()
+                    && downX < circleView.getLeft() + circleView.getDividerX(circleView.getWidth())) {
+                return false;
+            }
+            return true;
+        }
+
+        private boolean canStartBandExpand(float curY, float dx, float dy) {
+            if (expanded || !bandDownOnCircle) return false;
+            float ySlop = dpF(activity, 18f);
+            if (curY < bandTopCached - ySlop || curY > bandBotCached + ySlop) return false;
+            return dx < -bandTouchSlop && Math.abs(dx) > Math.abs(dy) * 1.25f;
+        }
+
+        private void updateBandVelocity(MotionEvent ev) {
+            long now = ev.getEventTime();
+            long dtMs = now - bandLastTimeMs;
+            if (dtMs > 0 && dtMs < 120) {
+                float inst = (ev.getX() - bandLastX) * 1000f / dtMs;
+                bandVelX = bandVelX * 0.45f + inst * 0.55f;
+            }
+            bandLastX = ev.getX();
+            bandLastTimeMs = now;
+        }
+
+        @Override
+        public boolean onInterceptTouchEvent(MotionEvent ev) {
+            if (!isOpen() || launching) return false;
+            switch (ev.getActionMasked()) {
+                case MotionEvent.ACTION_DOWN: {
+                    bandSwipeMode = BAND_SWIPE_NONE;
+                    bandDownX = ev.getX();
+                    bandDownY = ev.getY();
+                    bandLastX = bandDownX;
+                    bandLastTimeMs = ev.getEventTime();
+                    bandVelX = 0f;
+                    bandMovedBeyondSlop = false;
+                    updateBandMetricsFromCircle();
+                    bandDownInYBand = (bandDownY >= bandTopCached && bandDownY <= bandBotCached);
+                    float xSlop = dpF(activity, 16f);
+                    bandDownOnCircle = bandDownInYBand
+                            && bandDownX >= circleView.getLeft() - xSlop
+                            && bandDownX <= circleView.getRight() + xSlop;
+                    return false;
+                }
+                case MotionEvent.ACTION_MOVE: {
+                    updateBandVelocity(ev);
+                    float dx = ev.getX() - bandDownX;
+                    float dy = ev.getY() - bandDownY;
+                    if (Math.hypot(dx, dy) > bandTouchSlop) {
+                        bandMovedBeyondSlop = true;
+                    }
+                    if (bandSwipeMode != BAND_SWIPE_NONE) {
+                        return true;
+                    }
+                    if (canStartBandExpand(ev.getY(), dx, dy)) {
+                        if (prepareExpandedMetrics()) {
+                            bandSwipeMode = BAND_SWIPE_EXPANDING;
+                            stopSpringForInteractiveDrag();
+                            circleView.resetScrollAndPress();
+                            return true;
+                        }
+                    } else if (canStartBandCollapse(bandDownX, ev.getY(), dx, dy)) {
+                        bandSwipeMode = BAND_SWIPE_COLLAPSING;
+                        stopSpringForInteractiveDrag();
+                        circleView.resetScrollAndPress();
+                        return true;
+                    }
+                    return false;
+                }
+                case MotionEvent.ACTION_UP:
+                case MotionEvent.ACTION_CANCEL:
+                    bandSwipeMode = BAND_SWIPE_NONE;
+                    return false;
+            }
+            return false;
+        }
+
+        @Override
+        public boolean onTouchEvent(MotionEvent ev) {
+            if (!isOpen() || launching) return false;
+            switch (ev.getActionMasked()) {
+                case MotionEvent.ACTION_DOWN:
+                    // Touch started outside circleView (e.g., to the left of the unified pill inside its horizontal Y-band)
+                    return true;
+                case MotionEvent.ACTION_MOVE: {
+                    updateBandVelocity(ev);
+                    float dx = ev.getX() - bandDownX;
+                    float dy = ev.getY() - bandDownY;
+                    if (Math.hypot(dx, dy) > bandTouchSlop) {
+                        bandMovedBeyondSlop = true;
+                    }
+                    if (bandSwipeMode == BAND_SWIPE_NONE) {
+                        if (canStartBandExpand(ev.getY(), dx, dy) && prepareExpandedMetrics()) {
+                            bandSwipeMode = BAND_SWIPE_EXPANDING;
+                            stopSpringForInteractiveDrag();
+                            circleView.resetScrollAndPress();
+                        } else if (canStartBandCollapse(bandDownX, ev.getY(), dx, dy)) {
+                            bandSwipeMode = BAND_SWIPE_COLLAPSING;
+                            stopSpringForInteractiveDrag();
+                            circleView.resetScrollAndPress();
+                        }
+                    }
+                    if (bandSwipeMode == BAND_SWIPE_EXPANDING) {
+                        float span = Math.max(dpF(activity, 72f), expandedWidthPx - circleSizePx);
+                        float p = Math.max(0f, Math.min(1.06f, -dx / span));
+                        expandPos = p;
+                        applyTransforms();
+                        return true;
+                    }
+                    if (bandSwipeMode == BAND_SWIPE_COLLAPSING) {
+                        float span = Math.max(dpF(activity, 72f), expandedWidthPx - circleSizePx);
+                        float p = Math.max(0f, Math.min(1f, 1f - dx / span));
+                        expandPos = p;
+                        applyTransforms();
+                        return true;
+                    }
+                    return true;
+                }
+                case MotionEvent.ACTION_UP:
+                case MotionEvent.ACTION_CANCEL: {
+                    boolean isUp = (ev.getActionMasked() == MotionEvent.ACTION_UP);
+                    float dx = ev.getX() - bandDownX;
+                    int mode = bandSwipeMode;
+                    bandSwipeMode = BAND_SWIPE_NONE;
+                    if (mode == BAND_SWIPE_EXPANDING) {
+                        if (isUp && (-dx >= dpF(activity, 24f) || expandPos >= 0.25f || bandVelX < -dpF(activity, 320f))) {
+                            commitExpandToUnifiedPill(bandVelX);
+                        } else {
+                            expanded = false;
+                            expandTarget = 0f;
+                            startSpringLoop();
+                        }
+                        return true;
+                    }
+                    if (mode == BAND_SWIPE_COLLAPSING) {
+                        if (isUp && (dx >= dpF(activity, 24f) || expandPos <= 0.75f || bandVelX > dpF(activity, 320f))) {
+                            collapseToExtensionCircle(bandVelX);
+                        } else {
+                            expanded = true;
+                            expandTarget = 1f;
+                            startSpringLoop();
+                        }
+                        return true;
+                    }
+                    // Plain tap outside the circle/pill dismisses the overlay; vertical or off-band swipes do NOT dismiss/collapse
+                    if (isUp && !bandMovedBeyondSlop && !bandDownOnCircle) {
+                        dismiss();
+                    }
+                    return true;
+                }
+            }
+            return true;
         }
 
         private void openExtensionsPage() {
@@ -11001,6 +11589,7 @@ public final class CouiBrowserUiEnhancer {
             setClickable(false); // Never block touch events to newly opened native extension popup!
             gestureHovered = false;
             expanded = false;
+            bandSwipeMode = BAND_SWIPE_NONE;
             revealTarget = 0f;
             hoverTarget = 0f;
             dragTargetY = 0f;
@@ -11137,6 +11726,10 @@ public final class CouiBrowserUiEnhancer {
                 pressedSlot = -2;
                 touchX = -1f;
                 touchY = -1f;
+            }
+
+            boolean hasScrollOffset() {
+                return extScrollPx > 0.5f;
             }
 
             private float getSlotWidthPx() {
