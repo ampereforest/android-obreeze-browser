@@ -141,7 +141,7 @@ public final class CouiBrowserUiEnhancer {
     private static final String SETTINGS_TOP_BLUR_TAG = "coui_settings_top_blur";
     private static final String OVERSCROLL_TAG = "coui_overscroll_attached";
     private static final String SWITCH_TAG = "coui_switch_styled";
-    public static final String REPO_URL = "https://github.com/ampereforest/android-titanium-browser";
+    public static final String REPO_URL = "https://github.com/ampereforest/android-obreeze-browser";
 
     // Chromium view resource IDs in TitaniumBrowser.apk
     private static final int ID_HOME_BUTTON = 0x7f010648;

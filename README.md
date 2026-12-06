@@ -1,24 +1,23 @@
-# Titanium Browser for Android (ColorOS 17 / COUI Edition)
+# OBreeze Browser for Android (ColorOS 17 / COUI Edition)
 
-[![Stars](https://img.shields.io/github/stars/ampereforest/android-titanium-browser?label=Stars&logo=GitHub)](https://github.com/ampereforest/android-titanium-browser)
-[![GitHub](https://img.shields.io/github/downloads/ampereforest/android-titanium-browser/total?label=GitHub&logo=GitHub)](https://github.com/ampereforest/android-titanium-browser/releases)
-[![license](https://img.shields.io/badge/License-GPLv2-blue.svg)](https://github.com/ampereforest/android-titanium-browser/blob/main/LICENSE)
-[![build](https://img.shields.io/github/actions/workflow/status/ampereforest/android-titanium-browser/build.yml)](https://github.com/ampereforest/android-titanium-browser/actions/workflows/build.yml)
-[![release](https://img.shields.io/github/v/release/ampereforest/android-titanium-browser)](https://github.com/ampereforest/android-titanium-browser/releases)
+[![Stars](https://img.shields.io/github/stars/ampereforest/android-obreeze-browser?label=Stars&logo=GitHub)](https://github.com/ampereforest/android-obreeze-browser)
+[![GitHub](https://img.shields.io/github/downloads/ampereforest/android-obreeze-browser/total?label=GitHub&logo=GitHub)](https://github.com/ampereforest/android-obreeze-browser/releases)
+[![license](https://img.shields.io/badge/License-GPLv2-blue.svg)](https://github.com/ampereforest/android-obreeze-browser/blob/main/LICENSE)
+[![build](https://img.shields.io/github/actions/workflow/status/ampereforest/android-obreeze-browser/build.yml)](https://github.com/ampereforest/android-obreeze-browser/actions/workflows/build.yml)
+[![release](https://img.shields.io/github/v/release/ampereforest/android-obreeze-browser)](https://github.com/ampereforest/android-obreeze-browser/releases)
 
-A secure and fully open-source, Chromium-based web browser with support for extensions, based on [Vanadium](https://github.com/GrapheneOS/Vanadium) by [GrapheneOS](https://github.com/GrapheneOS) and customized with **ColorOS 17 (COUI 17) Liquid Glass navigation, surfaces, haptics, and authentic ColorOS Browser Normal & Flux monochrome adaptive icons**.
+A secure and fully open-source, Chromium-based web browser (`io.github.ampereforest.breeze`) with support for extensions, based on [Vanadium](https://github.com/GrapheneOS/Vanadium) by [GrapheneOS](https://github.com/GrapheneOS) and customized with **ColorOS 17 (COUI 17) Liquid Glass navigation, surfaces, haptics, and authentic ColorOS Browser Normal & Flux monochrome adaptive icons**.
 
 ### ColorOS 17 (COUI 17) Enhancements (`coui/java/org/chromium/chrome/browser/coui/CouiBrowserUiEnhancer.java`)
 - **ColorOS 17 Liquid Glass Floating Bottom Navigation Bar (`COUIBottomFloatingNavigationBar` + `LiquidGlassTabBar` Droplet Lens):** `56dp` floating capsule (`28dp` corner radius, `16dp` outside margins, `TYPE_FRAMEWORK_BOTTOM_BAR` frosted glass material with `ColorDodge`/`Overlay` + `Luminosity` dual blend layers, `TYPE_FRAMEWORK_CAPSULE_3` dual-lobe `30°/210°` specular rim, `SpotLightType.OpaqueMedium2` touch spotlight, and an interactive refractive Liquid Glass droplet indicator with `380ms` `OvershootInterpolator(1.1f)` volume-preserving liquid stretch, slide-to-select, and ColorOS ROM haptic `302`).
-- **ColorOS 17 Surfaces & About Repository Binding:** Inverted background hierarchy (`#F0F1F3` light / `#000000` AMOLED dark canvas with `#FFFFFF` / `#1C1C1E` cards) and in-app repository reference (`https://github.com/ampereforest/android-titanium-browser`).
+- **ColorOS 17 Surfaces & About Repository Binding:** Inverted background hierarchy (`#F0F1F3` light / `#000000` AMOLED dark canvas with `#FFFFFF` / `#1C1C1E` cards), floating Liquid Glass NTP shortcut circles, swipe-expandable Liquid Glass Extension pill, and in-app repository reference (`https://github.com/ampereforest/android-obreeze-browser`).
 - **1:1 ColorOS Browser Normal & Flux Monochrome Icons:** Authentic ColorOS Browser planet-with-ring adaptive icon (`res/icon.svg`) and 3-tier Flux `<monochrome>` vector (`res/drawable/themed_app_icon.xml`).
 
-For the latest builds, see [**Releases**](https://github.com/ampereforest/android-titanium-browser/releases/latest).
+For the latest builds, see [**Releases**](https://github.com/ampereforest/android-obreeze-browser/releases/latest).
 
-[<img height="48" alt="Get it on Google Play" src="https://jqssun.github.io/images/badges/google-play-store.svg">](https://play.google.com/store/apps/details?id=io.github.jqssun.helium)
-[<img height="48" alt="Get it on GitHub" src="https://jqssun.github.io/images/badges/github.svg">](https://github.com/jqssun/android-titanium-browser/releases/latest)
+[<img height="48" alt="Get it on GitHub" src="https://jqssun.github.io/images/badges/github.svg">](https://github.com/ampereforest/android-obreeze-browser/releases/latest)
 
-<img alt="Titanium Browser for Android" src="fastlane/metadata/android/en-US/images/phoneScreenshots/1.png" />
+<img alt="OBreeze Browser for Android" src="fastlane/metadata/android/en-US/images/phoneScreenshots/1.png" />
 
 ## Usage
 
@@ -29,7 +28,7 @@ You can install extensions from the following sources:
 - [Opera Add-ons](https://addons.opera.com/)
 - [Microsoft Edge Add-ons](https://microsoftedge.microsoft.com/addons/)
 
-You can also install from local CRX (or ZIP) file in the options page of the built-in [**Titanium Extension for Android**](https://github.com/jqssun/android-titanium-extension). 
+You can also install from local CRX (or ZIP) file in the options page of the built-in [**Titanium Extension for Android**](https://github.com/jqssun/android-titanium-extension).
 
 Additionally, you can load an unpacked extension manually for testing purposes by navigating to [`chrome://extensions`](chrome://extensions). Enable **Developer mode**, select **Load unpacked**, and choose the folder containing the extension in the Storage Access Framework (SAF) picker. It may take a moment for the extension to load.
 
@@ -50,7 +49,7 @@ The option is available by using the menu button <kbd>⋮</kbd> in the top right
 ## Implementation
 
 > [!WARNING]
-> [Titanium Browser for Android](#titanium-browser-for-android) only attempts to improve security and privacy where possible. For better protection on Android, you should instead use [GrapheneOS](https://grapheneos.org) with [Vanadium](https://vanadium.app), which additionally integrates patches into Android System WebView and provides significant kernel and memory management hardening on the OS level.
+> [OBreeze Browser for Android](#obreeze-browser-for-android-coloros-17--coui-edition) only attempts to improve security and privacy where possible. For better protection on Android, you should instead use [GrapheneOS](https://grapheneos.org) with [Vanadium](https://vanadium.app), which additionally integrates patches into Android System WebView and provides significant kernel and memory management hardening on the OS level.
 
 ```mermaid
 ---
@@ -68,7 +67,7 @@ flowchart TD
         n9["Generic Patches<small><br>patches/*.patch</small>"]
         n10["Subprojects Patches<small><br>subprojects_patches/**/*.patch</small>"]
   end
- subgraph s3["Titanium Browser for Android"]
+ subgraph s3["OBreeze Browser for Android"]
         n11["GN Build Configuration<small><br>args.gn</small>"]
         n12["Signed Release"]
   end
@@ -95,16 +94,16 @@ flowchart TD
 
 ## Building
 
-All releases are built using [Actions](https://github.com/jqssun/android-titanium-browser/actions). Current releases can also be attested using [GitHub CLI](https://github.com/cli/cli).
+All releases are built using [Actions](https://github.com/ampereforest/android-obreeze-browser/actions). Current releases can also be attested using [GitHub CLI](https://github.com/cli/cli).
 
 ```shell
-gh attestation verify *.apk -R jqssun/android-titanium-browser
+gh attestation verify *.apk -R ampereforest/android-obreeze-browser
 ```
 
 This repository provides the build script to compile on the latest Ubuntu, and may also work with other Linux distributions.
 
-To build these releases yourself via CI (e.g. GitHub Actions), fork this repository. Supply your `base64` encoded `keystore.jks` and `local.properties` (containing `keyAlias`, `keyPassword` and `storePassword`) to [**Repository secrets**](https://github.com/jqssun/android-titanium-browser/blob/main/.github/workflows/build.yml#L49-L50) under **Settings** > **Secrets and variables** > **Actions**. To generate a release, go to **Actions**, select **Build**, and select **Run workflow**. Under **Runner**, you can either use a GitHub-hosted runner by entering `ubuntu-latest`, or `self-hosted` for your own hardware.
+To build these releases yourself via CI (e.g. GitHub Actions), fork this repository. Supply your `base64` encoded `keystore.jks` and `local.properties` (containing `keyAlias`, `keyPassword` and `storePassword`) to [**Repository secrets**](https://github.com/ampereforest/android-obreeze-browser/blob/main/.github/workflows/build.yml#L49-L50) under **Settings** > **Secrets and variables** > **Actions**. To generate a release, go to **Actions**, select **Build**, and select **Run workflow**. Under **Runner**, you can either use a GitHub-hosted runner by entering `ubuntu-latest`, or `self-hosted` for your own hardware.
 
 ## Credits
 
-This project would not have been possible without the huge community contributions from [Vanadium](https://github.com/GrapheneOS/Vanadium), and without the privacy-focused, open-source approach shared by various other Chromium projects. All credit goes to the original authors and contributors. This project started around the same time as [Helium Browser for Linux](https://github.com/imputnet/helium-linux) but it is not affiliated with the desktop Helium project.
+This project builds on the huge community contributions from [Vanadium](https://github.com/GrapheneOS/Vanadium), [Titanium Browser for Android](https://github.com/jqssun/android-titanium-browser), and the privacy-focused, open-source approach shared by various Chromium projects. All credit goes to the original authors and contributors.
