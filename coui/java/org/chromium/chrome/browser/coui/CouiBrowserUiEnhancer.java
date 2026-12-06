@@ -93,6 +93,7 @@ import android.widget.RelativeLayout;
 import android.widget.ScrollView;
 import android.widget.SeekBar;
 import android.widget.TextView;
+import java.lang.ref.WeakReference;
 import java.lang.reflect.Constructor;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
@@ -10301,11 +10302,310 @@ public final class CouiBrowserUiEnhancer {
         }
     }
 
+    // =========================================================================
+    // ROUND 21: Native Chromium Extensions Bridge (Unified Expandable Pill + Direct Action Popup)
+    // =========================================================================
+
+    private static final WeakHashMap<Activity, WeakReference<Object>> sExtMediators = new WeakHashMap<>();
+    private static WeakReference<View> sPendingExtAnchorRef;
+    private static long sPendingExtAnchorTimeMs = 0L;
+
+    private static volatile boolean sExtReflectInit = false;
+    private static Field sExtMedActivityField;   // Lqg5.r (ChromeTabbedActivity)
+    private static Field sExtMedWindowField;     // Lqg5.s (WindowAndroid)
+    private static Field sExtMedTabSuppField;    // Lqg5.w (Lwha -> .s Tab)
+    private static Field sExtMedBridgeField;     // Lqg5.F (ExtensionsToolbarBridge)
+    private static Field sExtMedListContField;   // Lqg5.z (Lyf5 -> .a Lzf5 -> .s ExtensionActionListRecyclerView)
+    private static Method sExtMedClosePopupMethod; // Lqg5.c()
+    private static Field sExtTabSuppValField;    // Lwha.s (Tab)
+    private static Field sExtBridgeNativeField;  // ExtensionsToolbarBridge.r (long)
+    private static Field sExtActionTitleField;   // ExtensionAction.b (String)
+    private static Field sExtActionNameField;    // ExtensionAction.d (String)
+    private static Method sExtJniGetIdsMethod;   // LJ/N.OJ(int, long)
+    private static Method sExtJniGetActionMethod;// LJ/N.OJOO(int, long, Object, Object)
+    private static Method sExtJniClickMethod;    // LJ/N.VIJO(int, int, long, Object)
+    private static Method sExtIconHelperMethod;  // Lrf5.a(Context, WindowAndroid, ExtensionsToolbarBridge, String, WebContents)
+    private static Method sExtTabGetWebContents; // Tab.getWebContents()
+    private static Method sExtRecyclerFlushMethod; // ExtensionActionListRecyclerView.K0()
+
+    private static final class ExtItem {
+        final String id;
+        final String title;
+        final Bitmap icon;
+
+        ExtItem(String id, String title, Bitmap icon) {
+            this.id = id;
+            this.title = title;
+            this.icon = icon;
+        }
+    }
+
+    private static void ensureExtReflection(Object mediator) {
+        if (sExtReflectInit || mediator == null) return;
+        try {
+            Class<?> medCls = mediator.getClass();
+            ClassLoader cl = medCls.getClassLoader();
+            sExtMedActivityField = medCls.getDeclaredField("r");
+            sExtMedActivityField.setAccessible(true);
+            sExtMedWindowField = medCls.getDeclaredField("s");
+            sExtMedWindowField.setAccessible(true);
+            sExtMedTabSuppField = medCls.getDeclaredField("w");
+            sExtMedTabSuppField.setAccessible(true);
+            sExtMedBridgeField = medCls.getDeclaredField("F");
+            sExtMedBridgeField.setAccessible(true);
+            sExtMedListContField = medCls.getDeclaredField("z");
+            sExtMedListContField.setAccessible(true);
+            sExtMedClosePopupMethod = medCls.getDeclaredMethod("c");
+            sExtMedClosePopupMethod.setAccessible(true);
+
+            Class<?> bridgeCls = Class.forName(
+                    "org.chromium.chrome.browser.ui.extensions.ExtensionsToolbarBridge", false, cl);
+            sExtBridgeNativeField = bridgeCls.getDeclaredField("r");
+            sExtBridgeNativeField.setAccessible(true);
+
+            Class<?> actCls = Class.forName(
+                    "org.chromium.chrome.browser.ui.extensions.ExtensionAction", false, cl);
+            sExtActionTitleField = actCls.getDeclaredField("b");
+            sExtActionTitleField.setAccessible(true);
+            sExtActionNameField = actCls.getDeclaredField("d");
+            sExtActionNameField.setAccessible(true);
+
+            Class<?> jnCls = Class.forName("J.N", false, cl);
+            sExtJniGetIdsMethod = jnCls.getDeclaredMethod("OJ", int.class, long.class);
+            sExtJniGetIdsMethod.setAccessible(true);
+            sExtJniGetActionMethod = jnCls.getDeclaredMethod(
+                    "OJOO", int.class, long.class, Object.class, Object.class);
+            sExtJniGetActionMethod.setAccessible(true);
+            sExtJniClickMethod = jnCls.getDeclaredMethod(
+                    "VIJO", int.class, int.class, long.class, Object.class);
+            sExtJniClickMethod.setAccessible(true);
+
+            Class<?> rf5Cls = Class.forName("rf5", false, cl);
+            for (Method m : rf5Cls.getDeclaredMethods()) {
+                if ("a".equals(m.getName()) && m.getParameterTypes().length == 5
+                        && Bitmap.class.isAssignableFrom(m.getReturnType())) {
+                    m.setAccessible(true);
+                    sExtIconHelperMethod = m;
+                    break;
+                }
+            }
+
+            Class<?> rvCls = Class.forName(
+                    "org.chromium.chrome.browser.toolbar.extensions.ExtensionActionListRecyclerView",
+                    false, cl);
+            sExtRecyclerFlushMethod = rvCls.getDeclaredMethod("K0");
+            sExtRecyclerFlushMethod.setAccessible(true);
+
+            sExtReflectInit = true;
+            Log.i(TAG, "CouiExtBridge reflection ready (iconHelper=" + (sExtIconHelperMethod != null) + ")");
+        } catch (Throwable t) {
+            Log.w(TAG, "CouiExtBridge reflection init failed", t);
+        }
+    }
+
+    /** Called by smali hook at entry of Lqg5.h() (ExtensionActionListMediator.reconcileActionItems). */
+    public static void registerExtensionMediator(Object mediator) {
+        if (mediator == null) return;
+        try {
+            ensureExtReflection(mediator);
+            if (sExtMedActivityField == null) return;
+            Object actObj = sExtMedActivityField.get(mediator);
+            if (actObj instanceof Activity) {
+                synchronized (sExtMediators) {
+                    sExtMediators.put((Activity) actObj, new WeakReference<>(mediator));
+                }
+            }
+        } catch (Throwable t) {
+            Log.w(TAG, "registerExtensionMediator failed", t);
+        }
+    }
+
+    /** Called by smali hook at end of Lqg5.j() when Chromium queues an extension popup runnable. */
+    public static void onExtensionActionListQueued(View recyclerView) {
+        if (recyclerView == null) return;
+        long age = SystemClock.uptimeMillis() - sPendingExtAnchorTimeMs;
+        if (age >= 0L && age < 4500L) {
+            final View rv = recyclerView;
+            rv.post(new Runnable() {
+                @Override
+                public void run() {
+                    flushExtensionRecycler(rv);
+                }
+            });
+        }
+    }
+
+    /** Called by smali hook in Leg5.run() right before constructing Lz8i(anchorView). */
+    public static View resolveExtensionPopupAnchor(View origAnchor, String actionId) {
+        long age = SystemClock.uptimeMillis() - sPendingExtAnchorTimeMs;
+        if (age >= 0L && age < 4500L && sPendingExtAnchorRef != null) {
+            View custom = sPendingExtAnchorRef.get();
+            if (custom != null && custom.isAttachedToWindow() && custom.getWidth() > 0 && custom.getHeight() > 0) {
+                Log.i(TAG, "CouiExtBridge anchoring popup for " + actionId + " to visible COUI bottom anchor");
+                return custom;
+            }
+        }
+        return origAnchor;
+    }
+
+    private static void flushExtensionRecycler(View recyclerView) {
+        if (recyclerView == null || sExtRecyclerFlushMethod == null) return;
+        try {
+            sExtRecyclerFlushMethod.invoke(recyclerView);
+        } catch (Throwable t) {
+            Log.w(TAG, "flushExtensionRecycler failed", t);
+        }
+    }
+
+    private static Object getExtensionMediator(Activity activity) {
+        if (activity == null) return null;
+        synchronized (sExtMediators) {
+            WeakReference<Object> ref = sExtMediators.get(activity);
+            return ref != null ? ref.get() : null;
+        }
+    }
+
+    private static List<ExtItem> queryInstalledExtensions(Activity activity) {
+        List<ExtItem> out = new ArrayList<>();
+        try {
+            Object med = getExtensionMediator(activity);
+            if (med == null) return out;
+            ensureExtReflection(med);
+            if (!sExtReflectInit) return out;
+
+            Object bridge = sExtMedBridgeField.get(med);
+            if (bridge == null) return out;
+            long nativePtr = sExtBridgeNativeField.getLong(bridge);
+            if (nativePtr == 0L) return out;
+
+            Object windowAndroid = sExtMedWindowField.get(med);
+            Object webContents = null;
+            Object tabSupp = sExtMedTabSuppField.get(med);
+            if (tabSupp != null) {
+                if (sExtTabSuppValField == null) {
+                    sExtTabSuppValField = tabSupp.getClass().getDeclaredField("s");
+                    sExtTabSuppValField.setAccessible(true);
+                }
+                Object tab = sExtTabSuppValField.get(tabSupp);
+                if (tab != null) {
+                    if (sExtTabGetWebContents == null) {
+                        sExtTabGetWebContents = tab.getClass().getMethod("getWebContents");
+                        sExtTabGetWebContents.setAccessible(true);
+                    }
+                    webContents = sExtTabGetWebContents.invoke(tab);
+                }
+            }
+
+            Object idsObj = sExtJniGetIdsMethod.invoke(null, 0x3e, nativePtr);
+            if (!(idsObj instanceof String[])) return out;
+            String[] ids = (String[]) idsObj;
+            for (String id : ids) {
+                if (id == null || id.isEmpty()) continue;
+                String title = id;
+                try {
+                    Object action = sExtJniGetActionMethod.invoke(null, 4, nativePtr, id, webContents);
+                    if (action != null) {
+                        String n = (String) sExtActionNameField.get(action);
+                        String t = (String) sExtActionTitleField.get(action);
+                        if (n != null && !n.isEmpty()) title = n;
+                        else if (t != null && !t.isEmpty()) title = t;
+                    }
+                } catch (Throwable ignored) {}
+
+                Bitmap icon = null;
+                if (sExtIconHelperMethod != null) {
+                    try {
+                        Object bmpObj = sExtIconHelperMethod.invoke(
+                                null, activity, windowAndroid, bridge, id, webContents);
+                        if (bmpObj instanceof Bitmap && !((Bitmap) bmpObj).isRecycled()) {
+                            icon = (Bitmap) bmpObj;
+                        }
+                    } catch (Throwable t) {
+                        Log.w(TAG, "queryInstalledExtensions icon fetch failed for " + id, t);
+                    }
+                }
+                Log.i(TAG, "CouiExtBridge item[" + out.size() + "] id=" + id + " title=" + title
+                        + " bmp=" + (icon != null ? (icon.getWidth() + "x" + icon.getHeight()) : "null"));
+                out.add(new ExtItem(id, title, icon));
+            }
+        } catch (Throwable t) {
+            Log.w(TAG, "queryInstalledExtensions failed", t);
+        }
+        return out;
+    }
+
+    private static boolean triggerExtensionPopup(Activity activity, String actionId, View visibleAnchor) {
+        if (activity == null || actionId == null || actionId.isEmpty()) return false;
+        try {
+            Object med = getExtensionMediator(activity);
+            if (med == null) return false;
+            ensureExtReflection(med);
+            if (!sExtReflectInit) return false;
+
+            Object bridge = sExtMedBridgeField.get(med);
+            if (bridge == null) return false;
+            long nativePtr = sExtBridgeNativeField.getLong(bridge);
+            if (nativePtr == 0L) return false;
+
+            // Close any existing popup first (matches Lgg5.onClick)
+            try {
+                sExtMedClosePopupMethod.invoke(med);
+            } catch (Throwable ignored) {}
+
+            // Register our visible bottom anchor before firing native ExecuteAction
+            sPendingExtAnchorRef = (visibleAnchor != null) ? new WeakReference<>(visibleAnchor) : null;
+            sPendingExtAnchorTimeMs = SystemClock.uptimeMillis();
+
+            sExtJniClickMethod.invoke(null, 0x19, 1, nativePtr, actionId);
+
+            // Belt-and-suspenders flush of ExtensionActionListRecyclerView.K0() in case top toolbar is hidden
+            View rv = null;
+            try {
+                Object zObj = sExtMedListContField.get(med);
+                if (zObj != null) {
+                    Field fa = zObj.getClass().getDeclaredField("a");
+                    fa.setAccessible(true);
+                    Object aObj = fa.get(zObj);
+                    if (aObj != null) {
+                        Field fs = aObj.getClass().getDeclaredField("s");
+                        fs.setAccessible(true);
+                        Object sObj = fs.get(aObj);
+                        if (sObj instanceof View) rv = (View) sObj;
+                    }
+                }
+            } catch (Throwable ignored) {}
+            if (rv != null) {
+                final View rvFinal = rv;
+                rvFinal.post(new Runnable() {
+                    @Override
+                    public void run() {
+                        flushExtensionRecycler(rvFinal);
+                    }
+                });
+                rvFinal.postDelayed(new Runnable() {
+                    @Override
+                    public void run() {
+                        flushExtensionRecycler(rvFinal);
+                    }
+                }, 60L);
+            }
+            Log.i(TAG, "CouiExtBridge triggered native action popup for " + actionId);
+            return true;
+        } catch (Throwable t) {
+            Log.w(TAG, "triggerExtensionPopup failed for " + actionId, t);
+            return false;
+        }
+    }
+
     /**
-     * Liquid Glass Hold + Swipe-Up Floating Extension Circle Overlay (exact 58dp diameter match to rightCircleView).
-     * Combines ColorOS 17 SurfaceControl OplusBlurParam / RenderNode vibrant glass material with
-     * interruptible 120Hz spring detachment physics (fluid-kit / react-menu state machine:
-     * CLOSED -> OPENING -> OPEN -> CLOSING -> CLOSED) and Microsoft Fluent UI extension icon.
+     * Liquid Glass Hold + Swipe-Up Floating Extension Circle -> Unified Expandable Extension Pill.
+     * - State 1 (Collapsed): exact 58dp Liquid Glass circle matching rightCircleView (native HWUI elevation shadow,
+     *   zero heavy ALPHA_8 blotch) with Fluent UI puzzle icon.
+     * - State 2 (Expanded): tapping the circle smoothly morphs horizontally rightward-anchored into a unified 58dp
+     *   Liquid Glass capsule listing all installed extensions with their live native icons while puzzle morphs to
+     *   Fluent UI Star (tapping Star opens chrome://extensions/).
+     * - State 3 (Popup): tapping an extension icon invokes its direct native Chromium action popup anchored cleanly
+     *   above the bottom Liquid Glass bar.
      */
     public static final class CouiExtensionQuickOverlay extends FrameLayout {
         private static final int STATE_CLOSED = 0;
@@ -10324,10 +10624,27 @@ public final class CouiBrowserUiEnhancer {
         private int menuState = STATE_CLOSED;
         private boolean animRunning = false;
         private boolean gestureHovered = false;
+        private boolean expanded = false;
         private boolean launching = false;
         private long lastFrameNanos = 0L;
 
-        // 2nd-order interruptible springs (reveal, magnetic hover lift, elastic drag follow)
+        // Installed extensions dynamically loaded when expanding
+        private final List<ExtItem> extItems = new ArrayList<>();
+        private int expandedWidthPx;
+        private final Runnable asyncIconRefreshRunnable = new Runnable() {
+            @Override
+            public void run() {
+                if (!expanded || !isOpen()) return;
+                List<ExtItem> updated = queryInstalledExtensions(activity);
+                if (!updated.isEmpty()) {
+                    extItems.clear();
+                    extItems.addAll(updated);
+                    circleView.invalidate();
+                }
+            }
+        };
+
+        // 2nd-order interruptible springs (reveal, magnetic hover lift, elastic drag follow, horizontal pill morph)
         private float revealPos = 0f;
         private float revealVel = 0f;
         private float revealTarget = 0f;
@@ -10340,12 +10657,11 @@ public final class CouiBrowserUiEnhancer {
         private float dragVelY = 0f;
         private float dragTargetY = 0f;
 
-        // Clipped-out software ALPHA_8 circular drop shadow + fluid liquid-detachment specular neck
-        private Bitmap shadowBmp = null;
-        private int shadowBmpSize = -1;
-        private final Paint shadowDrawPaint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
-        private final Path shadowClipPath = new Path();
-        private final RectF shadowClipRect = new RectF();
+        private float expandPos = 0f;
+        private float expandVel = 0f;
+        private float expandTarget = 0f;
+
+        // Subtle fluid liquid-detachment specular neck strictly during mid-emergence
         private final Path tetherPath = new Path();
         private final Paint tetherPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final int[] tmpLoc = new int[2];
@@ -10376,24 +10692,36 @@ public final class CouiBrowserUiEnhancer {
                 dragVelY += aDrag * dt;
                 dragOffsetY += dragVelY * dt;
 
+                // Unified horizontal pill expansion spring (crisp, airy, gentle overshoot zeta ~0.78)
+                float kExp = (expandTarget > 0.5f) ? 460f : 620f;
+                float cExp = (expandTarget > 0.5f) ? 33.5f : 44f;
+                float aExp = kExp * (expandTarget - expandPos) - cExp * expandVel;
+                expandVel += aExp * dt;
+                expandPos += expandVel * dt;
+
                 applyTransforms();
 
                 boolean revSettled = Math.abs(revealTarget - revealPos) < 0.003f && Math.abs(revealVel) < 0.01f;
                 boolean hovSettled = Math.abs(hoverTarget - hoverPos) < 0.003f && Math.abs(hoverVel) < 0.01f;
                 boolean dragSettled = Math.abs(dragTargetY - dragOffsetY) < 0.25f && Math.abs(dragVelY) < 1.0f;
+                boolean expSettled = Math.abs(expandTarget - expandPos) < 0.003f && Math.abs(expandVel) < 0.01f;
 
-                if (revSettled && hovSettled && dragSettled) {
+                if (revSettled && hovSettled && dragSettled && expSettled) {
                     revealPos = revealTarget;
                     revealVel = 0f;
                     hoverPos = hoverTarget;
                     hoverVel = 0f;
                     dragOffsetY = dragTargetY;
                     dragVelY = 0f;
+                    expandPos = expandTarget;
+                    expandVel = 0f;
                     applyTransforms();
                     animRunning = false;
                     if (revealTarget < 0.5f) {
                         menuState = STATE_CLOSED;
+                        expanded = false;
                         launching = false;
+                        setClickable(false);
                         setVisibility(View.GONE);
                         if (blurController != null) blurController.update();
                     } else {
@@ -10413,6 +10741,7 @@ public final class CouiBrowserUiEnhancer {
             this.blurController = blurController;
             this.navBar = navBar;
             this.circleSizePx = dp(activity, 58);
+            this.expandedWidthPx = this.circleSizePx;
             this.travelPx = dpF(activity, 58f + 14f);
 
             setVisibility(View.GONE);
@@ -10451,16 +10780,27 @@ public final class CouiBrowserUiEnhancer {
         }
 
         private void applyTransforms() {
-            int cw = circleView.getWidth();
-            int ch = circleView.getHeight();
+            float clampedExp = Math.max(0f, expandPos);
+            int targetW = Math.max(circleSizePx,
+                    Math.round(circleSizePx + (expandedWidthPx - circleSizePx) * clampedExp));
+            FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) circleView.getLayoutParams();
+            if (lp != null && lp.width != targetW) {
+                lp.width = targetW;
+                circleView.setLayoutParams(lp);
+                circleView.invalidateOutline();
+            }
+
+            int cw = circleView.getWidth() > 0 ? circleView.getWidth() : targetW;
+            int ch = circleView.getHeight() > 0 ? circleView.getHeight() : circleSizePx;
             if (cw > 0 && ch > 0) {
-                circleView.setPivotX(cw * 0.5f);
+                // Keep pivot anchored cleanly at the right circle center so morphing & reveal grow naturally from ≡
+                circleView.setPivotX(cw - circleSizePx * 0.5f);
                 circleView.setPivotY(ch * 0.5f);
             }
             float clampedRev = Math.max(0f, revealPos);
-            float clampedHov = Math.max(0f, Math.min(1.25f, hoverPos));
-            float scale = (0.42f + 0.58f * clampedRev) * (1f + 0.09f * clampedHov);
-            float ty = (1f - revealPos) * travelPx - dpF(activity, 3.5f) * clampedHov + dragOffsetY;
+            float clampedHov = Math.max(0f, Math.min(1.25f, hoverPos)) * (1f - Math.min(1f, clampedExp));
+            float scale = (0.42f + 0.58f * clampedRev) * (1f + 0.08f * clampedHov);
+            float ty = (1f - revealPos) * travelPx - dpF(activity, 3.0f) * clampedHov + dragOffsetY;
             float alpha = Math.max(0f, Math.min(1f, revealPos * 1.45f));
 
             circleView.setScaleX(Math.max(0.05f, scale));
@@ -10468,27 +10808,12 @@ public final class CouiBrowserUiEnhancer {
             circleView.setTranslationY(ty);
             circleView.setAlpha(alpha);
             circleView.setHoverProgress(clampedHov);
+            circleView.setExpandProgress(clampedExp);
             circleView.invalidate();
             if (blurController != null) {
                 blurController.update();
             }
             invalidate();
-        }
-
-        private void ensureCircleShadow(int size) {
-            if (size <= 0 || (shadowBmp != null && shadowBmpSize == size)) return;
-            int pad = dp(activity, 22);
-            int bs = size + pad * 2;
-            Bitmap bmp = Bitmap.createBitmap(bs, bs, Bitmap.Config.ALPHA_8);
-            Canvas c = new Canvas(bmp);
-            Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
-            p.setColor(0xFF000000);
-            p.setMaskFilter(new BlurMaskFilter(dpF(activity, 14f), BlurMaskFilter.Blur.NORMAL));
-            float r = size * 0.5f;
-            c.drawCircle(pad + r, pad + r, r, p);
-            if (shadowBmp != null) shadowBmp.recycle();
-            shadowBmp = bmp;
-            shadowBmpSize = size;
         }
 
         @Override
@@ -10499,36 +10824,16 @@ public final class CouiBrowserUiEnhancer {
                 if (cw > 0 && ch > 0) {
                     float cl = circleView.getLeft() + circleView.getTranslationX();
                     float ct = circleView.getTop() + circleView.getTranslationY();
-                    float cx = cl + cw * 0.5f;
+                    float cx = cl + cw - circleSizePx * 0.5f;
                     float cy = ct + ch * 0.5f;
-                    float sx = circleView.getScaleX();
                     float sy = circleView.getScaleY();
-                    float r = Math.min(cw, ch) * 0.5f;
+                    float r = circleSizePx * 0.5f;
                     float visAlpha = circleView.getAlpha();
 
-                    // 1. Clipped-out diffuse outer circular drop shadow (ZERO inner HWUI white-box cutout!)
-                    ensureCircleShadow(cw);
-                    if (shadowBmp != null) {
-                        int pad = dp(activity, 22);
-                        int baseAlpha = isDark ? 0x52 : 0x26;
-                        int a = Math.max(0, Math.min(255, Math.round(baseAlpha * visAlpha)));
-                        if (a > 0) {
-                            int save = canvas.save();
-                            canvas.scale(sx, sy, cx, cy);
-                            shadowClipPath.rewind();
-                            shadowClipRect.set(cl, ct, cl + cw, ct + ch);
-                            shadowClipPath.addOval(shadowClipRect, Path.Direction.CW);
-                            canvas.clipOutPath(shadowClipPath);
-                            shadowDrawPaint.setColorFilter(new PorterDuffColorFilter(
-                                    Color.argb(a, 0, 0, 0), PorterDuff.Mode.SRC_IN));
-                            canvas.drawBitmap(shadowBmp, cl - pad, ct - pad + dpF(activity, 4f), shadowDrawPaint);
-                            canvas.restoreToCount(save);
-                        }
-                    }
-
-                    // 2. Subtle liquid-glass surface-tension tether strictly during mid-emergence (0.08..0.82),
-                    //    vanishing cleanly to 0 once the floating circle detaches into its resting position!
-                    if (revealPos > 0.08f && revealPos < 0.82f) {
+                    // Subtle liquid-glass surface-tension tether strictly during mid-emergence (0.08..0.82),
+                    // vanishing cleanly to 0 once the floating circle detaches into its resting position.
+                    // Shadow is handled 1:1 with AccessoryCircleView & CenterCapsuleView via native HWUI elevation!
+                    if (revealPos > 0.08f && revealPos < 0.82f && expandPos < 0.05f) {
                         float phase = (revealPos - 0.08f) / 0.74f; // 0..1
                         float neckAlpha = (float) Math.sin(Math.PI * phase) * 0.34f * visAlpha;
                         if (neckAlpha > 0.01f) {
@@ -10580,12 +10885,21 @@ public final class CouiBrowserUiEnhancer {
 
         public void showFromGesture(float rawX, float rawY, float downRawX, float downRawY) {
             launching = false;
+            expanded = false;
+            expandPos = 0f;
+            expandVel = 0f;
+            expandTarget = 0f;
+            expandedWidthPx = circleSizePx;
+            circleView.resetScrollAndPress();
             menuState = STATE_OPENING;
+            setClickable(true);
             setVisibility(View.VISIBLE);
             requestFocus();
             if (navBar != null) {
                 navBar.markViewBackdropDirty();
             }
+            // Pre-warm Chromium async CRX extension icon decoding while State 1 circle reveals
+            queryInstalledExtensions(activity);
             revealTarget = 1f;
             if (revealPos < 0.05f) {
                 revealPos = 0.05f;
@@ -10599,7 +10913,7 @@ public final class CouiBrowserUiEnhancer {
         }
 
         public void onGestureMove(float rawX, float rawY, float downRawX, float downRawY) {
-            if (menuState == STATE_CLOSED || menuState == STATE_CLOSING) return;
+            if (menuState == STATE_CLOSED || menuState == STATE_CLOSING || expanded) return;
             boolean nowHover = computeHoverHit(rawX, rawY, downRawX, downRawY);
             if (nowHover != gestureHovered) {
                 gestureHovered = nowHover;
@@ -10618,20 +10932,47 @@ public final class CouiBrowserUiEnhancer {
 
         public void onGestureRelease(float rawX, float rawY, float downRawX, float downRawY) {
             dragTargetY = 0f;
-            boolean finalHover = gestureHovered || computeHoverHit(rawX, rawY, downRawX, downRawY);
             gestureHovered = false;
-            if (finalHover) {
-                commitAndLaunch();
-            } else {
-                // Keep floating circle cleanly revealed in sticky tap-ready state (tap it to open Extensions,
-                // tap outside or press Back to dismiss).
-                hoverTarget = 0f;
-                revealTarget = 1f;
-                startSpringLoop();
-            }
+            // Land cleanly in sticky State 1 (floating 58dp Liquid Glass Extension circle above ≡).
+            // Tapping the circle morphs it smoothly into State 2 (Unified Expandable Extension Pill)!
+            hoverTarget = 0f;
+            revealTarget = 1f;
+            startSpringLoop();
         }
 
-        private void commitAndLaunch() {
+        private void expandToUnifiedPill() {
+            if (launching) return;
+            List<ExtItem> fresh = queryInstalledExtensions(activity);
+            extItems.clear();
+            extItems.addAll(fresh);
+            if (extItems.isEmpty()) {
+                // Zero installed extensions -> open chrome://extensions/ directly
+                openExtensionsPage();
+                return;
+            }
+            int screenW = getWidth() > 0 ? getWidth() : activity.getResources().getDisplayMetrics().widthPixels;
+            int maxPillW = Math.max(circleSizePx * 2, screenW - dp(activity, 32));
+            int leftPad = dp(activity, 12);
+            int slotW = dp(activity, 50);
+            int divGap = dp(activity, 6);
+            int desiredW = leftPad + extItems.size() * slotW + divGap + circleSizePx;
+            expandedWidthPx = Math.min(maxPillW, Math.max(circleSizePx + dp(activity, 68), desiredW));
+            expanded = true;
+            expandTarget = 1f;
+            hoverTarget = 0f;
+            circleView.resetScrollAndPress();
+            if (navBar != null) {
+                navBar.markViewBackdropDirty();
+            }
+            performCouiHaptic(circleView);
+            startSpringLoop();
+            // Two one-shot async icon refreshes (zero polling) so lazy CRX icons (e.g. uBlock shield) render crisp
+            removeCallbacks(asyncIconRefreshRunnable);
+            postDelayed(asyncIconRefreshRunnable, 180L);
+            postDelayed(asyncIconRefreshRunnable, 450L);
+        }
+
+        private void openExtensionsPage() {
             if (launching) return;
             launching = true;
             performCouiHaptic(circleView);
@@ -10641,13 +10982,29 @@ public final class CouiBrowserUiEnhancer {
             }
         }
 
+        private void openDirectExtensionPopup(ExtItem item) {
+            if (launching || item == null) return;
+            launching = true;
+            performCouiHaptic(circleView);
+            View anchor = (navBar != null && navBar.rightCircleView != null) ? navBar.rightCircleView : navBar;
+            dismiss();
+            boolean triggered = triggerExtensionPopup(activity, item.id, anchor);
+            if (!triggered && navBar != null) {
+                navBar.dispatchNavAction(CouiLiquidGlassNavBar.ACTION_EXTENSIONS);
+            }
+        }
+
         public void dismiss() {
             if (menuState == STATE_CLOSED || menuState == STATE_CLOSING) return;
             menuState = STATE_CLOSING;
+            removeCallbacks(asyncIconRefreshRunnable);
+            setClickable(false); // Never block touch events to newly opened native extension popup!
             gestureHovered = false;
+            expanded = false;
             revealTarget = 0f;
             hoverTarget = 0f;
             dragTargetY = 0f;
+            expandTarget = 0f;
             startSpringLoop();
         }
 
@@ -10699,51 +11056,123 @@ public final class CouiBrowserUiEnhancer {
                 animRunning = false;
                 Choreographer.getInstance().removeFrameCallback(springTick);
             }
-            if (shadowBmp != null) {
-                shadowBmp.recycle();
-                shadowBmp = null;
-                shadowBmpSize = -1;
-            }
             super.onDetachedFromWindow();
         }
 
         /**
-         * Detached 58dp x 58dp Liquid Glass Floating Extension Circle (exact diameter match to AccessoryCircleView).
+         * Detached 58dp Liquid Glass Floating Extension Circle -> Morphing Unified Extension Pill.
+         * Matches AccessoryCircleView & CenterCapsuleView 1:1 in elevation shadow, SurfaceControl/RenderNode
+         * vibrant frosted blur, sheen, hairline contour, and luminous specular rim.
          */
         private final class ExtensionQuickCircleView extends View {
             private final Paint surfacePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
             private final Paint sheenPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
             private final Paint borderPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
             private final Paint spotlightPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+            private final Paint pressPillPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+            private final Paint dividerPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
             private final Paint iconFillPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-            private final RectF circleRect = new RectF();
+            private final Paint bitmapPaint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
+            private final Paint fallbackBgPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+            private final Paint fallbackTextPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+            private final RectF pillRect = new RectF();
+            private final RectF iconDst = new RectF();
+            private final RectF slotHighlight = new RectF();
             private LinearGradient cachedSheen;
             private LinearGradient cachedRim;
             private int cachedW = -1, cachedH = -1;
             private boolean cachedDark = false;
             private float hoverProgress = 0f;
+            private float expandProgress = 0f;
             private float touchX = -1f, touchY = -1f;
-            private boolean pressedInside = false;
+            private float downX = 0f, downY = 0f;
+            private float extScrollPx = 0f;
+            private float downScrollPx = 0f;
+            private boolean draggingStrip = false;
+            private int pressedSlot = -2; // -2 = none, -1 = right puzzle/star slot, >=0 = extension index
+            private final int touchSlop;
 
             ExtensionQuickCircleView(Context ctx) {
                 super(ctx);
+                this.touchSlop = ViewConfiguration.get(ctx).getScaledTouchSlop();
                 setBackground(null);
-                setElevation(0f);
+                // Exact 1:1 native HWUI elevation shadow matching AccessoryCircleView & CenterCapsuleView
+                setElevation(dpF(ctx, 12f));
+                if (Build.VERSION.SDK_INT >= 28) {
+                    setOutlineSpotShadowColor(0x38000000);
+                    setOutlineAmbientShadowColor(0x20000000);
+                }
                 setOutlineProvider(new ViewOutlineProvider() {
                     @Override
                     public void getOutline(View view, Outline outline) {
-                        int d = Math.min(view.getWidth(), view.getHeight());
-                        outline.setOval(0, 0, d, d);
-                        outline.setAlpha(0f);
+                        int w = view.getWidth();
+                        int h = view.getHeight();
+                        if (w > 0 && h > 0) {
+                            outline.setRoundRect(0, 0, w, h, Math.min(w, h) * 0.5f);
+                            outline.setAlpha(1.0f);
+                        }
                     }
                 });
                 setClipToOutline(false);
                 borderPaint.setStyle(Paint.Style.STROKE);
+                dividerPaint.setStyle(Paint.Style.STROKE);
+                dividerPaint.setStrokeCap(Paint.Cap.ROUND);
                 iconFillPaint.setStyle(Paint.Style.FILL);
+                fallbackTextPaint.setTextAlign(Paint.Align.CENTER);
+                fallbackTextPaint.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+                fallbackTextPaint.setTextSize(dpF(ctx, 13f));
             }
 
             void setHoverProgress(float h) {
                 this.hoverProgress = Math.max(0f, Math.min(1.25f, h));
+            }
+
+            void setExpandProgress(float e) {
+                this.expandProgress = Math.max(0f, e);
+            }
+
+            void resetScrollAndPress() {
+                extScrollPx = 0f;
+                draggingStrip = false;
+                pressedSlot = -2;
+                touchX = -1f;
+                touchY = -1f;
+            }
+
+            private float getSlotWidthPx() {
+                return dpF(getContext(), 50f);
+            }
+
+            private float getLeftPadPx() {
+                return dpF(getContext(), 12f);
+            }
+
+            private float getDividerX(int w) {
+                return w - circleSizePx;
+            }
+
+            private float getMaxScrollPx(int w) {
+                float availW = Math.max(0f, getDividerX(w) - getLeftPadPx() - dpF(getContext(), 6f));
+                float contentW = extItems.size() * getSlotWidthPx();
+                return Math.max(0f, contentW - availW);
+            }
+
+            private int hitTestSlot(float x, float y, int w, int h) {
+                float slop = dpF(getContext(), 10f);
+                if (x < -slop || x > w + slop || y < -slop || y > h + slop) return -2;
+                if (!expanded || expandProgress < 0.35f) {
+                    return -1; // Collapsed circle -> single button
+                }
+                float divX = getDividerX(w);
+                if (x >= divX) {
+                    return -1; // Rightmost Star slot
+                }
+                float relX = x - getLeftPadPx() + extScrollPx;
+                int idx = (int) Math.floor(relX / getSlotWidthPx());
+                if (idx >= 0 && idx < extItems.size()) {
+                    return idx;
+                }
+                return -2;
             }
 
             @Override
@@ -10754,33 +11183,33 @@ public final class CouiBrowserUiEnhancer {
                 if (w <= 0 || h <= 0) return;
 
                 float radius = Math.min(w, h) * 0.5f;
-                circleRect.set(0.75f, 0.75f, w - 0.75f, h - 0.75f);
+                pillRect.set(0.75f, 0.75f, w - 0.75f, h - 0.75f);
 
                 // 1. Real 120fps hardware Liquid Glass blur (SurfaceControl OplusBlurParam over webpages,
-                //    or vibrant RenderNode backdrop blur over NTP & Tab Switcher — matching rightCircleView 1:1!)
-                boolean viewBlur = (navBar != null && navBar.drawViewBackdropBlur(canvas, this, circleRect, radius));
+                //    or vibrant RenderNode backdrop blur over NTP & Tab Switcher — 1:1 with bottom bar!)
+                boolean viewBlur = (navBar != null && navBar.drawViewBackdropBlur(canvas, this, pillRect, radius));
                 boolean realBlur = viewBlur || ((navBar == null || !navBar.isInViewBackdropMode())
                         && blurController != null && blurController.isBlurActive());
                 float hov = Math.min(1f, hoverProgress);
                 if (realBlur) {
                     if (isDark) {
                         int a = Math.round(0x64 + 0x18 * hov);
-                        surfacePaint.setColor(Color.argb(a, 0x20, 0x22, 0x28));
+                        surfacePaint.setColor(Color.argb(a, 0x1C, 0x1C, 0x20));
                     } else {
-                        int a = Math.round(0x56 + 0x20 * hov);
+                        int a = Math.round(0x56 + 0x1E * hov);
                         surfacePaint.setColor(Color.argb(a, 0xFF, 0xFF, 0xFF));
                     }
                 } else {
                     surfacePaint.setColor(isDark ? 0xD81E1E20 : 0xEBF8F9FB);
                 }
-                canvas.drawRoundRect(circleRect, radius, radius, surfacePaint);
+                canvas.drawRoundRect(pillRect, radius, radius, surfacePaint);
 
                 if (w != cachedW || h != cachedH || isDark != cachedDark) {
                     cachedW = w;
                     cachedH = h;
                     cachedDark = isDark;
                     cachedSheen = new LinearGradient(
-                            0, 0, w * 0.55f, h,
+                            0, 0, w * 0.48f, h,
                             isDark
                                     ? new int[]{0x2CFFFFFF, 0x08FFFFFF, 0x10000000}
                                     : new int[]{0x66FFFFFF, 0x1AFFFFFF, 0x16FFFFFF},
@@ -10797,14 +11226,14 @@ public final class CouiBrowserUiEnhancer {
                     );
                 }
                 sheenPaint.setShader(cachedSheen);
-                canvas.drawRoundRect(circleRect, radius, radius, sheenPaint);
+                canvas.drawRoundRect(pillRect, radius, radius, sheenPaint);
 
                 // 2. Magnetic hover / press specular Liquid Glass spotlight
                 if (hov > 0.01f) {
-                    float sx = (touchX >= 0f) ? touchX : (w * 0.5f);
+                    float sx = (touchX >= 0f) ? touchX : (w - circleSizePx * 0.5f);
                     float sy = (touchY >= 0f) ? touchY : (h * 0.42f);
                     float spotR = dpF(getContext(), 44f);
-                    int spotCol = Color.argb(Math.round((isDark ? 76 : 72) * hov), 255, 255, 255);
+                    int spotCol = Color.argb(Math.round((isDark ? 72 : 68) * hov), 255, 255, 255);
                     RadialGradient rg = new RadialGradient(
                             sx, sy, spotR,
                             new int[]{spotCol, 0x00FFFFFF},
@@ -10812,66 +11241,206 @@ public final class CouiBrowserUiEnhancer {
                             Shader.TileMode.CLAMP
                     );
                     spotlightPaint.setShader(rg);
-                    canvas.drawRoundRect(circleRect, radius, radius, spotlightPaint);
+                    canvas.drawRoundRect(pillRect, radius, radius, spotlightPaint);
                 }
 
-                // 3. Outer subtle hairline contour + crisp luminous specular rim
+                // 3. Outer subtle hairline contour + crisp luminous specular rim (matches bottom bar 1:1)
                 borderPaint.setShader(null);
                 borderPaint.setStrokeWidth(dpF(getContext(), 0.6f));
                 borderPaint.setColor(isDark ? 0x28FFFFFF : 0x14000000);
-                canvas.drawRoundRect(circleRect, radius, radius, borderPaint);
+                canvas.drawRoundRect(pillRect, radius, radius, borderPaint);
 
-                circleRect.inset(dpF(getContext(), 0.8f), dpF(getContext(), 0.8f));
-                borderPaint.setStrokeWidth(dpF(getContext(), 1.15f + 0.35f * hov));
+                pillRect.inset(dpF(getContext(), 0.8f), dpF(getContext(), 0.8f));
+                borderPaint.setStrokeWidth(dpF(getContext(), 1.15f + 0.30f * hov));
                 borderPaint.setShader(cachedRim);
-                canvas.drawRoundRect(circleRect, radius - dpF(getContext(), 0.8f),
+                canvas.drawRoundRect(pillRect, radius - dpF(getContext(), 0.8f),
                         radius - dpF(getContext(), 0.8f), borderPaint);
 
-                // 4. Official Microsoft Fluent UI Extension Icon (fluent:puzzle-piece-24-regular)
-                //    Exact 23.0dp optical scale matching leftCircleView (Back) & rightCircleView (Menu)
-                iconFillPaint.setColor(isDark ? 0xF5FFFFFF : 0xFF141414);
-                FluentIcons.drawCentered(canvas, FluentIcons.EXTENSIONS,
-                        w * 0.5f, h * 0.5f, dpF(getContext(), 23.0f), iconFillPaint);
+                // 4. Expanded extension strip (real dynamic extension icons + hairline divider)
+                float exp = Math.max(0f, Math.min(1f, expandProgress));
+                float rightCx = w - circleSizePx * 0.5f;
+                float cy = h * 0.5f;
+                float divX = getDividerX(w);
+
+                if (exp > 0.12f && !extItems.isEmpty() && divX > dpF(getContext(), 16f)) {
+                    float stripAlpha = Math.max(0f, Math.min(1f, (exp - 0.12f) / 0.68f));
+
+                    // Hairline vertical divider separating extension icons from the Star button
+                    float divAlpha = Math.max(0f, Math.min(1f, (exp - 0.30f) / 0.60f));
+                    if (divAlpha > 0.01f) {
+                        int da = Math.round((isDark ? 0x2A : 0x1A) * divAlpha);
+                        dividerPaint.setColor(isDark ? Color.argb(da, 255, 255, 255) : Color.argb(da, 0, 0, 0));
+                        dividerPaint.setStrokeWidth(dpF(getContext(), 1.0f));
+                        float divHalfH = dpF(getContext(), 11f);
+                        canvas.drawLine(divX, cy - divHalfH, divX, cy + divHalfH, dividerPaint);
+                    }
+
+                    // Clipped strip for extension icons (supports smooth horizontal scroll if many extensions)
+                    float stripLeft = dpF(getContext(), 6f);
+                    float stripRight = Math.max(stripLeft, divX - dpF(getContext(), 4f));
+                    int saveClip = canvas.save();
+                    canvas.clipRect(stripLeft, 0f, stripRight, h);
+
+                    float leftPad = getLeftPadPx();
+                    float slotW = getSlotWidthPx();
+                    float iconSize = dpF(getContext(), 28f);
+                    int n = extItems.size();
+
+                    for (int i = 0; i < n; i++) {
+                        ExtItem item = extItems.get(i);
+                        float itemCx = leftPad + (i + 0.5f) * slotW - extScrollPx;
+                        if (itemCx + slotW < stripLeft || itemCx - slotW > stripRight) continue;
+
+                        // Gentle right-to-left cascade emergence from the expanding circle
+                        float orderFromRight = (float) (n - 1 - i) / Math.max(1, n);
+                        float itemT = Math.max(0f, Math.min(1f, (stripAlpha - orderFromRight * 0.22f) / 0.78f));
+                        if (itemT <= 0.01f) continue;
+
+                        boolean isSlotPressed = (pressedSlot == i);
+                        if (isSlotPressed) {
+                            float hlR = dpF(getContext(), 20f);
+                            slotHighlight.set(itemCx - hlR, cy - hlR, itemCx + hlR, cy + hlR);
+                            pressPillPaint.setColor(isDark ? 0x24FFFFFF : 0x14000000);
+                            canvas.drawRoundRect(slotHighlight, hlR, hlR, pressPillPaint);
+                        }
+
+                        float itemScale = (0.72f + 0.28f * itemT) * (isSlotPressed ? 0.90f : 1.0f);
+                        float half = (iconSize * 0.5f) * itemScale;
+                        int a = Math.round(255f * itemT);
+
+                        if (item.icon != null && !item.icon.isRecycled()) {
+                            bitmapPaint.setAlpha(a);
+                            iconDst.set(itemCx - half, cy - half, itemCx + half, cy + half);
+                            canvas.drawBitmap(item.icon, null, iconDst, bitmapPaint);
+                        } else {
+                            // Crisp monogram fallback if an extension supplies no Bitmap
+                            fallbackBgPaint.setColor(Color.argb(a, 0x2B, 0x6C, 0xF6));
+                            canvas.drawCircle(itemCx, cy, half, fallbackBgPaint);
+                            fallbackTextPaint.setColor(Color.argb(a, 255, 255, 255));
+                            String ch = (item.title != null && !item.title.isEmpty())
+                                    ? item.title.substring(0, 1).toUpperCase() : "E";
+                            Paint.FontMetrics fm = fallbackTextPaint.getFontMetrics();
+                            float ty = cy - (fm.ascent + fm.descent) * 0.5f;
+                            canvas.drawText(ch, itemCx, ty, fallbackTextPaint);
+                        }
+                    }
+                    canvas.restoreToCount(saveClip);
+                }
+
+                // 5. Rightmost action slot:
+                //    State 1 (exp=0): Fluent UI Puzzle (EXTENSIONS)
+                //    State 2 (exp=1): smooth spring morph -> Fluent UI Star (BOOKMARK_STAR -> chrome://extensions/)
+                if (pressedSlot == -1 && exp > 0.35f) {
+                    float hlR = dpF(getContext(), 20f);
+                    slotHighlight.set(rightCx - hlR, cy - hlR, rightCx + hlR, cy + hlR);
+                    pressPillPaint.setColor(isDark ? 0x24FFFFFF : 0x14000000);
+                    canvas.drawRoundRect(slotHighlight, hlR, hlR, pressPillPaint);
+                }
+
+                int baseIconColor = isDark ? 0xF5FFFFFF : 0xFF141414;
+                int baseRgb = baseIconColor & 0x00FFFFFF;
+                int baseA = (baseIconColor >>> 24) & 0xFF;
+                float iconDp = dpF(getContext(), 23.0f);
+                float pressScale = (pressedSlot == -1) ? 0.90f : 1.0f;
+
+                float puzzleAlpha = Math.max(0f, 1f - exp * 1.45f);
+                if (puzzleAlpha > 0.01f) {
+                    int s1 = canvas.save();
+                    float sc = (1f - 0.28f * exp) * pressScale;
+                    canvas.translate(rightCx, cy);
+                    canvas.rotate(-18f * exp);
+                    canvas.scale(sc, sc);
+                    iconFillPaint.setColor((Math.round(baseA * puzzleAlpha) << 24) | baseRgb);
+                    FluentIcons.drawCentered(canvas, FluentIcons.EXTENSIONS, 0f, 0f, iconDp, iconFillPaint);
+                    canvas.restoreToCount(s1);
+                }
+
+                float starAlpha = Math.max(0f, Math.min(1f, (exp - 0.25f) / 0.75f));
+                if (starAlpha > 0.01f) {
+                    int s2 = canvas.save();
+                    float sc = (0.72f + 0.28f * starAlpha) * pressScale;
+                    canvas.translate(rightCx, cy);
+                    canvas.rotate(18f * (1f - starAlpha));
+                    canvas.scale(sc, sc);
+                    iconFillPaint.setColor((Math.round(baseA * starAlpha) << 24) | baseRgb);
+                    FluentIcons.drawCentered(canvas, FluentIcons.BOOKMARK_STAR, 0f, 0f, iconDp, iconFillPaint);
+                    canvas.restoreToCount(s2);
+                }
             }
 
             @Override
             public boolean onTouchEvent(MotionEvent event) {
                 touchX = event.getX();
                 touchY = event.getY();
+                int w = getWidth();
+                int h = getHeight();
                 switch (event.getActionMasked()) {
                     case MotionEvent.ACTION_DOWN:
-                        pressedInside = true;
-                        hoverTarget = 1f;
-                        startSpringLoop();
+                        downX = touchX;
+                        downY = touchY;
+                        downScrollPx = extScrollPx;
+                        draggingStrip = false;
+                        pressedSlot = hitTestSlot(touchX, touchY, w, h);
+                        if (!expanded) {
+                            hoverTarget = (pressedSlot == -1) ? 1f : 0f;
+                            startSpringLoop();
+                        }
                         invalidate();
                         return true;
-                    case MotionEvent.ACTION_MOVE:
-                        boolean inside = touchX >= -dpF(getContext(), 12f)
-                                && touchX <= getWidth() + dpF(getContext(), 12f)
-                                && touchY >= -dpF(getContext(), 12f)
-                                && touchY <= getHeight() + dpF(getContext(), 12f);
-                        pressedInside = inside;
-                        hoverTarget = inside ? 1f : 0f;
-                        startSpringLoop();
-                        invalidate();
+                    case MotionEvent.ACTION_MOVE: {
+                        float dx = touchX - downX;
+                        if (expanded && getMaxScrollPx(w) > 0.5f && touchX < getDividerX(w)) {
+                            if (!draggingStrip && Math.abs(dx) > touchSlop) {
+                                draggingStrip = true;
+                                pressedSlot = -2;
+                            }
+                            if (draggingStrip) {
+                                extScrollPx = Math.max(0f, Math.min(getMaxScrollPx(w), downScrollPx - dx));
+                                invalidate();
+                                return true;
+                            }
+                        }
+                        int hit = hitTestSlot(touchX, touchY, w, h);
+                        if (hit != pressedSlot) {
+                            pressedSlot = hit;
+                            if (!expanded) {
+                                hoverTarget = (pressedSlot == -1) ? 1f : 0f;
+                                startSpringLoop();
+                            }
+                            invalidate();
+                        }
                         return true;
-                    case MotionEvent.ACTION_UP:
+                    }
+                    case MotionEvent.ACTION_UP: {
+                        int finalSlot = draggingStrip ? -2 : hitTestSlot(touchX, touchY, w, h);
+                        int released = (finalSlot == pressedSlot) ? finalSlot : -2;
+                        draggingStrip = false;
+                        pressedSlot = -2;
                         touchX = -1f;
                         touchY = -1f;
-                        if (pressedInside) {
-                            pressedInside = false;
-                            commitAndLaunch();
+                        hoverTarget = 0f;
+                        invalidate();
+                        if (released == -1) {
+                            if (!expanded) {
+                                expandToUnifiedPill();
+                            } else {
+                                openExtensionsPage();
+                            }
+                        } else if (released >= 0 && released < extItems.size()) {
+                            openDirectExtensionPopup(extItems.get(released));
                         } else {
-                            hoverTarget = 0f;
                             startSpringLoop();
                         }
                         return true;
+                    }
                     case MotionEvent.ACTION_CANCEL:
+                        draggingStrip = false;
+                        pressedSlot = -2;
                         touchX = -1f;
                         touchY = -1f;
-                        pressedInside = false;
                         hoverTarget = 0f;
                         startSpringLoop();
+                        invalidate();
                         return true;
                 }
                 return super.onTouchEvent(event);
