@@ -185,6 +185,6 @@ sed -i 's/|| mSupportedProfileType == SupportedProfileType.OFF_THE_RECORD) {/|| 
 
 # ColorOS 17 (COUI 17) Liquid Glass Navigation Bar, Surfaces & Repository URL (https://github.com/ampereforest/android-obreeze-browser)
 mkdir -p chrome/android/java/src/org/chromium/chrome/browser/coui
-cp $SCRIPT_DIR/coui/java/org/chromium/chrome/browser/coui/CouiBrowserUiEnhancer.java chrome/android/java/src/org/chromium/chrome/browser/coui/CouiBrowserUiEnhancer.java
+cp $SCRIPT_DIR/coui/java/org/chromium/chrome/browser/coui/*.java chrome/android/java/src/org/chromium/chrome/browser/coui/
 
 export PATCHED=1

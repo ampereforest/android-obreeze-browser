@@ -196,6 +196,14 @@ public final class CouiBrowserUiEnhancer {
     private static final int ID_TAB_TITLE = 0x7f010cda;
     private static final int ID_TAB_THUMBNAIL = 0x7f010cd9;
     private static final int ID_TAB_CLOSE_BTN = 0x7f010076;
+    // Sprint 2 (v9.4): Archived / Inactive Tabs Card (res/G1.xml, ArchivedTabsCardView)
+    private static final int ID_ARCHIVED_CARD_VIEW = 0x7f010245;
+    private static final int ID_ARCHIVED_INNER = 0x7f010307;
+    private static final int ID_ARCHIVED_START_IMAGE = 0x7f010c2e;
+    private static final int ID_ARCHIVED_TITLE = 0x7f010d49;
+    private static final int ID_ARCHIVED_SUBTITLE = 0x7f010c4e;
+    private static final int ID_ARCHIVED_END_IMAGE = 0x7f01049f;
+    private static final String HUB_SEARCH_SWIPE_TAG = "coui_hub_search_swipe";
 
     private static final ColorStateList CSL_TAB_LIGHT_UNFOCUSED = ColorStateList.valueOf(0xFFFFFFFF);
     private static final ColorStateList CSL_TAB_LIGHT_FOCUSED = ColorStateList.valueOf(0xFF191919);
@@ -248,6 +256,7 @@ public final class CouiBrowserUiEnhancer {
     private static final int MENU_HISTORY = 0x7f0108d6;
     private static final int MENU_DOWNLOADS = 0x7f010442;
     private static final int MENU_EXTENSIONS = 0x7f01074d; // manage_extensions_menu_id -> chrome://extensions/
+    private static final int MENU_CUSTOMIZE = 0x7f99c001;  // OBreeze native COUI Customize overlay
     private static final int MENU_SHARE = 0x7f010b8e;
     private static final int MENU_FIND_IN_PAGE = 0x7f010544;
     private static final int MENU_DESKTOP_SITE = 0x7f010a8a;
@@ -973,83 +982,35 @@ public final class CouiBrowserUiEnhancer {
             // Ensure real-time progressive top backdrop blur sits inside hub_main_container right behind hubToolbarWrapper
             ensureHubTopBlurView(activity, tabHolder, hubMain, paneHostCont, hubToolbar, isDark);
 
-            // 1. Top-left '+' New Tab button (0x7f010d6d ChromeImageButton AND 0x7f010d6b Button inside 0x7f010d6c)
+            // 1. Minimal Top Header (v9.4 Sprint 2): hide top-row '+' button, '[count | grid]' pane switcher pill,
+            //    and all horizontally aligned top-row buttons by collapsing toolbar_action_container (0x7f010d6c).
+            //    Keeping it View.GONE (not detached) preserves programmatic pane switching & new-tab actions.
             View newTabWrap = hubToolbar.findViewById(ID_HUB_NEW_TAB_BUTTON_WRAP);
             if (newTabWrap != null) {
+                if (newTabWrap.getVisibility() != View.GONE) {
+                    newTabWrap.setVisibility(View.GONE);
+                }
                 if (newTabWrap.getBackgroundTintList() != null) newTabWrap.setBackgroundTintList(null);
-                if (newTabWrap.getBackground() != null) {
-                    newTabWrap.setBackground(null);
-                }
-            }
-            int plusIconCol = isDark ? 0xF0FFFFFF : 0xFF191919;
-            ColorStateList plusIconCsl = ColorStateList.valueOf(plusIconCol);
-            View[] newTabBtns = {
-                hubToolbar.findViewById(ID_HUB_NEW_TAB_BUTTON),
-                hubToolbar.findViewById(ID_HUB_NEW_TAB_TEXT_BTN)
-            };
-            for (View btn : newTabBtns) {
-                if (btn == null) continue;
-                enforceHubNewTabButtonNeutral(activity, btn, isDark, plusIconCol, plusIconCsl);
+                if (newTabWrap.getBackground() != null) newTabWrap.setBackground(null);
             }
 
-            // 2. Top-center '[count | grid]' pane switcher pill (translucent frosted glass track over top blur).
-            //    CRITICAL: Use colorFilter-immune CouiHubPillGradientDrawable so Chromium's l77.smali:284
-            //    PorterDuffColorFilter(0xFFEDEDF5, Mode.SRC) CANNOT wipe the entire toolbar_action_container
-            //    rect (which previously painted solid #EDEDF5 across x=0..1200 and erased the '+' button!).
-            View switcherCard = hubToolbar.findViewById(ID_HUB_PANE_SWITCHER_CARD);
-            View switcherTab = hubToolbar.findViewById(ID_HUB_PANE_SWITCHER);
-            int indCol = isDark ? 0xE63A3A3E : 0xF0FFFFFF;
-            int iconCol = isDark ? 0xF0FFFFFF : 0xFF191919;
-            ColorStateList iconCsl = ColorStateList.valueOf(iconCol);
-            ColorStateList indCsl = ColorStateList.valueOf(indCol);
-
-            View outerTrack = (switcherCard != null) ? switcherCard : switcherTab;
-            if (outerTrack != null) {
-                outerTrack.setBackgroundTintList(null);
-                Drawable curBg = outerTrack.getBackground();
-                if (curBg instanceof CouiHubPillGradientDrawable) {
-                    ((CouiHubPillGradientDrawable) curBg).setDarkMode(isDark);
-                } else {
-                    outerTrack.setBackground(new CouiHubPillGradientDrawable(
-                            activity, 16f, isDark,
-                            0xB6DCDEE4, 0x16000000,
-                            0xB6242428, 0x24FFFFFF, 0.65f));
-                }
-            }
-            if (switcherCard != null && switcherTab != null) {
-                switcherTab.setBackgroundTintList(null);
-                if (switcherTab.getBackground() != null) {
-                    switcherTab.setBackground(null);
-                }
-            }
-            if (switcherTab != null) {
-                try {
-                    Method setIndCol = switcherTab.getClass().getMethod("setSelectedTabIndicatorColor", int.class);
-                    setIndCol.invoke(switcherTab, indCol);
-                } catch (Throwable ignored) {}
-                try {
-                    Method getInd = switcherTab.getClass().getMethod("getTabSelectedIndicator");
-                    Object indObj = getInd.invoke(switcherTab);
-                    if (indObj instanceof Drawable) {
-                        Drawable ind = (Drawable) indObj;
-                        ind.setTintList(indCsl);
-                        ind.setColorFilter(indCol, PorterDuff.Mode.SRC_IN);
-                    }
-                } catch (Throwable ignored) {}
-                try {
-                    Method setIconTint = switcherTab.getClass().getMethod("setTabIconTint", ColorStateList.class);
-                    setIconTint.invoke(switcherTab, iconCsl);
-                } catch (Throwable ignored) {}
-                if (switcherTab instanceof ViewGroup) {
-                    stylePaneSwitcherChildrenRecursive((ViewGroup) switcherTab, iconCsl, indCsl);
-                }
-            }
-
-            // 3. 'Search your tabs' pill — translucent frosted glass so blurred cards glow softly behind it
+            // 2. 'Search your tabs' pill ONLY — translucent frosted glass over live top backdrop blur,
+            //    with horizontal swipe gesture switching cleanly between Regular Tabs & Tab Group Management.
             View searchBox = hubToolbar.findViewById(ID_SEARCH_BOX);
             if (searchBox != null) {
                 searchBox.setBackgroundTintList(null);
                 styleCouiHubSearchBox(searchBox, isDark);
+                ViewGroup.LayoutParams sblp = searchBox.getLayoutParams();
+                if (sblp instanceof ViewGroup.MarginLayoutParams) {
+                    ViewGroup.MarginLayoutParams mlp = (ViewGroup.MarginLayoutParams) sblp;
+                    int wantMt = dp(activity, 4);
+                    int wantMb = dp(activity, 8);
+                    if (mlp.topMargin != wantMt || mlp.bottomMargin != wantMb) {
+                        mlp.topMargin = wantMt;
+                        mlp.bottomMargin = wantMb;
+                        searchBox.setLayoutParams(mlp);
+                    }
+                }
                 View searchTv = searchBox.findViewById(ID_NTP_SEARCH_BOX_TEXT);
                 if (searchTv instanceof TextView) {
                     TextView tv = (TextView) searchTv;
@@ -1057,6 +1018,7 @@ public final class CouiBrowserUiEnhancer {
                     tv.setTextColor(isDark ? 0xF0FFFFFF : 0xFF191919);
                     tv.setHintTextColor(hintCol);
                 }
+                attachHubSearchBarSwipe(searchBox, tabHolder);
             }
         }
 
@@ -1066,7 +1028,7 @@ public final class CouiBrowserUiEnhancer {
             hideHairlinesRecursive((ViewGroup) tabHolder);
         }
 
-        // 4. Tab Grid Cards inside tab_list_recycler_view (0x7f010cb2): scroll-under clipToPadding=false + COUI overscroll
+        // 4. Tab Grid Cards & Inactive Items Card inside tab_list_recycler_view (0x7f010cb2)
         View tabRv = tabHolder.findViewById(ID_TAB_LIST_RECYCLER_VIEW);
         if (tabRv instanceof ViewGroup) {
             ViewGroup rvg = (ViewGroup) tabRv;
@@ -1077,7 +1039,11 @@ public final class CouiBrowserUiEnhancer {
             for (int i = 0; i < count; i++) {
                 View cardItem = rvg.getChildAt(i);
                 if (cardItem != null && cardItem.getVisibility() == View.VISIBLE) {
-                    styleTabGridCardItem(cardItem, isDark);
+                    if (isArchivedTabsCard(cardItem)) {
+                        styleArchivedTabsCard(cardItem, isDark);
+                    } else {
+                        styleTabGridCardItem(cardItem, isDark);
+                    }
                 }
             }
         }
@@ -1178,8 +1144,8 @@ public final class CouiBrowserUiEnhancer {
         if (rvg == null || ctx == null) return;
         if (rvg.getClipToPadding()) rvg.setClipToPadding(false);
         rvg.setClipChildren(false);
-        int hdrH = (hubToolbar != null && hubToolbar.getHeight() > dp(ctx, 80))
-                ? hubToolbar.getHeight() : (fallbackTopInset + dp(ctx, 114));
+        int hdrH = (hubToolbar != null && hubToolbar.getHeight() > dp(ctx, 44))
+                ? hubToolbar.getHeight() : (fallbackTopInset + dp(ctx, 56));
         int wantTop = hdrH + dp(ctx, 4);
         int wantBot = Math.max(rvg.getPaddingBottom(), dp(ctx, 96));
         int curTop = rvg.getPaddingTop();
@@ -1217,9 +1183,9 @@ public final class CouiBrowserUiEnhancer {
         CouiHubTopBlurView bv = new CouiHubTopBlurView(activity, paneHostCont, hubToolbar, tabHolder, isDark);
         bv.setTag(HUB_TOP_BLUR_TAG);
         int sb = sTopInsetPx > 0 ? sTopInsetPx : systemStatusBarHeight(activity);
-        int initH = hubToolbar.getHeight() > dp(activity, 80)
-                ? (hubToolbar.getHeight() + dp(activity, 26))
-                : (Math.round(sb * 1.15f) + dp(activity, 140));
+        int initH = hubToolbar.getHeight() > dp(activity, 44)
+                ? (hubToolbar.getHeight() + dp(activity, 24))
+                : (Math.round(sb * 1.15f) + dp(activity, 80));
         FrameLayout.LayoutParams blp = new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, initH, Gravity.TOP);
         mainGroup.addView(bv, insertIdx, blp);
@@ -1298,9 +1264,9 @@ public final class CouiBrowserUiEnhancer {
             int sb = sTopInsetPx > 0 ? sTopInsetPx : systemStatusBarHeight(ctx);
             if (sb <= 0) sb = dp(ctx, 36);
             int wantTop = Math.round(sb * 1.15f);
-            int barH = (hubToolbarView != null && hubToolbarView.getHeight() > dp(ctx, 80))
-                    ? hubToolbarView.getHeight() : (wantTop + dp(ctx, 114));
-            int targetH = barH + dp(ctx, 26);
+            int barH = (hubToolbarView != null && hubToolbarView.getHeight() > dp(ctx, 44))
+                    ? hubToolbarView.getHeight() : (wantTop + dp(ctx, 56));
+            int targetH = barH + dp(ctx, 24);
             ViewGroup.LayoutParams lp = getLayoutParams();
             if (lp != null && lp.height != targetH) {
                 lp.height = targetH;
@@ -1603,29 +1569,19 @@ public final class CouiBrowserUiEnhancer {
                 needsFullStyle = true;
             }
             View wrap = hubToolbar.findViewById(ID_HUB_NEW_TAB_BUTTON_WRAP);
-            if (wrap != null && (wrap.getBackground() != null || wrap.getBackgroundTintList() != null)) {
-                wrap.setBackgroundTintList(null);
-                wrap.setBackground(null);
-            }
-            int plusIconCol = isDark ? 0xF0FFFFFF : 0xFF191919;
-            ColorStateList plusIconCsl = ColorStateList.valueOf(plusIconCol);
-            View b1 = hubToolbar.findViewById(ID_HUB_NEW_TAB_BUTTON);
-            View b2 = hubToolbar.findViewById(ID_HUB_NEW_TAB_TEXT_BTN);
-            if (b1 != null && (!(b1.getBackground() instanceof CouiHubNewTabBgDrawable) || b1.getBackgroundTintList() != null)) {
-                enforceHubNewTabButtonNeutral(activity, b1, isDark, plusIconCol, plusIconCsl);
-                needsFullStyle = true;
-            }
-            if (b2 != null && (!(b2.getBackground() instanceof CouiHubNewTabBgDrawable) || b2.getBackgroundTintList() != null)) {
-                enforceHubNewTabButtonNeutral(activity, b2, isDark, plusIconCol, plusIconCsl);
-                needsFullStyle = true;
-            }
-            // Guard pane_switcher_card & search_box BEFORE frame 0 against Chromium's PorterDuff.Mode.SRC!
-            View swCard = hubToolbar.findViewById(ID_HUB_PANE_SWITCHER_CARD);
-            if (swCard != null && !(swCard.getBackground() instanceof CouiHubPillGradientDrawable)) {
-                needsFullStyle = true;
+            if (wrap != null) {
+                if (wrap.getVisibility() != View.GONE) {
+                    wrap.setVisibility(View.GONE);
+                    needsFullStyle = true;
+                }
+                if (wrap.getBackground() != null || wrap.getBackgroundTintList() != null) {
+                    wrap.setBackgroundTintList(null);
+                    wrap.setBackground(null);
+                }
             }
             View sBox = hubToolbar.findViewById(ID_SEARCH_BOX);
-            if (sBox != null && !(sBox.getBackground() instanceof CouiHubPillGradientDrawable)) {
+            if (sBox != null && (!(sBox.getBackground() instanceof CouiHubPillGradientDrawable)
+                    || !HUB_SEARCH_SWIPE_TAG.equals(sBox.getTag()))) {
                 needsFullStyle = true;
             }
             if (needsFullStyle) {
@@ -1633,7 +1589,7 @@ public final class CouiBrowserUiEnhancer {
                 return;
             }
         }
-        // Check visible tab cards for any freshly bound Material You blue backgroundTintList
+        // Check visible tab cards & inactive items card for freshly bound Material You tints
         View tabRv = tabHolder.findViewById(ID_TAB_LIST_RECYCLER_VIEW);
         if (tabRv instanceof ViewGroup) {
             ViewGroup rvg = (ViewGroup) tabRv;
@@ -1643,6 +1599,10 @@ public final class CouiBrowserUiEnhancer {
             for (int i = 0; i < n; i++) {
                 View item = rvg.getChildAt(i);
                 if (item == null || item.getVisibility() != View.VISIBLE) continue;
+                if (isArchivedTabsCard(item)) {
+                    styleArchivedTabsCard(item, isDark);
+                    continue;
+                }
                 View card = item.findViewById(ID_TAB_CARD_VIEW);
                 if (card != null) {
                     ColorStateList cur = card.getBackgroundTintList();
@@ -1652,6 +1612,314 @@ public final class CouiBrowserUiEnhancer {
                         styleTabGridCardItem(item, isDark);
                     }
                 }
+            }
+        }
+    }
+
+    /**
+     * Sprint 2 (v9.4): Horizontal swipe on Tab Switcher's 'Search your tabs' bar switches
+     * between Regular Tabs and Tab Group Management while preserving normal tap -> Tab Search.
+     */
+    private static void attachHubSearchBarSwipe(final View searchBox, final View tabHolder) {
+        if (searchBox == null || tabHolder == null) return;
+        if (HUB_SEARCH_SWIPE_TAG.equals(searchBox.getTag())) return;
+        searchBox.setTag(HUB_SEARCH_SWIPE_TAG);
+
+        final float touchSlop = Math.max(dpF(searchBox.getContext(), 8f),
+                ViewConfiguration.get(searchBox.getContext()).getScaledTouchSlop());
+        final float triggerPx = dpF(searchBox.getContext(), 36f);
+        final float maxShiftPx = dpF(searchBox.getContext(), 22f);
+
+        final class SwipeState {
+            float downRawX;
+            float downRawY;
+            boolean swiping;
+        }
+        final SwipeState st = new SwipeState();
+
+        View.OnTouchListener listener = new View.OnTouchListener() {
+            @Override
+            public boolean onTouch(View v, MotionEvent ev) {
+                switch (ev.getActionMasked()) {
+                    case MotionEvent.ACTION_DOWN:
+                        st.downRawX = ev.getRawX();
+                        st.downRawY = ev.getRawY();
+                        st.swiping = false;
+                        searchBox.animate().cancel();
+                        return false; // Let normal tap open Tab Search unless horizontal drag begins
+                    case MotionEvent.ACTION_MOVE: {
+                        float dx = ev.getRawX() - st.downRawX;
+                        float dy = ev.getRawY() - st.downRawY;
+                        if (!st.swiping && Math.abs(dx) > touchSlop && Math.abs(dx) > Math.abs(dy) * 1.15f) {
+                            st.swiping = true;
+                            ViewParent p = searchBox.getParent();
+                            if (p != null) p.requestDisallowInterceptTouchEvent(true);
+                            v.setPressed(false);
+                            searchBox.setPressed(false);
+                        }
+                        if (st.swiping) {
+                            float damped = (float) (Math.signum(dx) * maxShiftPx
+                                    * Math.tanh(Math.abs(dx) / (maxShiftPx * 2.2f)));
+                            searchBox.setTranslationX(damped);
+                            return true;
+                        }
+                        return false;
+                    }
+                    case MotionEvent.ACTION_UP:
+                    case MotionEvent.ACTION_CANCEL:
+                        if (st.swiping) {
+                            float dx = ev.getRawX() - st.downRawX;
+                            boolean commit = (ev.getActionMasked() == MotionEvent.ACTION_UP)
+                                    && Math.abs(dx) >= triggerPx;
+                            st.swiping = false;
+                            searchBox.animate()
+                                    .translationX(0f)
+                                    .setDuration(220)
+                                    .setInterpolator(new OvershootInterpolator(1.25f))
+                                    .start();
+                            if (commit) {
+                                int dir = (dx < 0f) ? 1 : -1;
+                                if (switchHubPaneBySwipe(tabHolder, dir)) {
+                                    performCouiHaptic(searchBox);
+                                }
+                            }
+                            return true; // Consume so tap-to-search does not trigger after swipe
+                        }
+                        return false;
+                }
+                return false;
+            }
+        };
+        attachTouchListenerRecursive(searchBox, listener);
+    }
+
+    private static void attachTouchListenerRecursive(View v, View.OnTouchListener l) {
+        if (v == null) return;
+        v.setOnTouchListener(l);
+        if (v instanceof ViewGroup) {
+            ViewGroup vg = (ViewGroup) v;
+            for (int i = 0; i < vg.getChildCount(); i++) {
+                attachTouchListenerRecursive(vg.getChildAt(i), l);
+            }
+        }
+    }
+
+    /**
+     * ProGuard-proof Hub pane switcher: iterates direct children of TabLayout's SlidingTabIndicator
+     * (child 0 of ID_HUB_PANE_SWITCHER), finds current selected tab via isSelected(), and clicks
+     * adjacent pane (dir > 0 -> Tab Group Management, dir < 0 -> Regular Tabs).
+     */
+    private static boolean switchHubPaneBySwipe(View tabHolder, int dir) {
+        if (tabHolder == null) return false;
+        View switcher = tabHolder.findViewById(ID_HUB_PANE_SWITCHER);
+        if (!(switcher instanceof ViewGroup)) return false;
+        ViewGroup swGroup = (ViewGroup) switcher;
+        if (swGroup.getChildCount() <= 0) return false;
+        View strip = swGroup.getChildAt(0);
+        if (!(strip instanceof ViewGroup)) return false;
+        ViewGroup stripVg = (ViewGroup) strip;
+        int n = stripVg.getChildCount();
+        if (n < 2) return false;
+
+        int curIdx = -1;
+        for (int i = 0; i < n; i++) {
+            View tabChild = stripVg.getChildAt(i);
+            if (tabChild != null && tabChild.isSelected()) {
+                curIdx = i;
+                break;
+            }
+        }
+        if (curIdx < 0) curIdx = 0;
+        int targetIdx = curIdx + (dir > 0 ? 1 : -1);
+        if (targetIdx < 0) targetIdx = 0;
+        if (targetIdx >= n) targetIdx = n - 1;
+        if (targetIdx == curIdx) {
+            Log.i(TAG, "hubSearchSwipe at boundary dir=" + dir + " cur=" + curIdx + " count=" + n);
+            return false;
+        }
+        View targetTab = stripVg.getChildAt(targetIdx);
+        if (targetTab == null) return false;
+        Log.i(TAG, "hubSearchSwipe dir=" + dir + " cur=" + curIdx + " -> target=" + targetIdx
+                + " count=" + n + " desc=" + targetTab.getContentDescription());
+        targetTab.performClick();
+        return true;
+    }
+
+    /** Crisp monochrome Fluent UI icon Drawable immune to Android/Chromium ImageView tint overrides. */
+    private static final class CouiFluentIconDrawable extends Drawable {
+        private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final int iconId;
+        private final int sizePx;
+        private final int lightCol;
+        private final int darkCol;
+        private boolean isDark;
+
+        CouiFluentIconDrawable(Context ctx, int iconId, boolean isDark, float sizeDp, int lightCol, int darkCol) {
+            this.iconId = iconId;
+            this.isDark = isDark;
+            this.sizePx = dp(ctx, sizeDp);
+            this.lightCol = lightCol;
+            this.darkCol = darkCol;
+            paint.setStyle(Paint.Style.FILL);
+        }
+
+        void setDarkMode(boolean dark) {
+            if (this.isDark != dark) {
+                this.isDark = dark;
+                invalidateSelf();
+            }
+        }
+
+        @Override public int getIntrinsicWidth() { return sizePx; }
+        @Override public int getIntrinsicHeight() { return sizePx; }
+
+        @Override
+        public void draw(Canvas canvas) {
+            Rect b = getBounds();
+            if (b.width() <= 0 || b.height() <= 0) return;
+            paint.setColor(isDark ? darkCol : lightCol);
+            float sz = Math.min(sizePx, Math.min(b.width(), b.height()));
+            FluentIcons.drawCentered(canvas, iconId, b.exactCenterX(), b.exactCenterY(), sz, paint);
+        }
+
+        @Override public void setAlpha(int alpha) {}
+        @Override public void setColorFilter(ColorFilter cf) {}
+        @Override public void setTint(int tintColor) {}
+        @Override public void setTintList(ColorStateList tint) {}
+        @Override public int getOpacity() { return PixelFormat.TRANSLUCENT; }
+    }
+
+    private static boolean isArchivedTabsCard(View itemView) {
+        if (itemView == null) return false;
+        return itemView.findViewById(ID_ARCHIVED_CARD_VIEW) != null
+                || itemView.getClass().getName().contains("ArchivedTabsCardView");
+    }
+
+    /**
+     * Sprint 2 (v9.4): Restyles Chromium's '(N) inactive item / Unused or duplicate tabs and groups'
+     * card (ArchivedTabsCardView, res/G1.xml) to authentic ColorOS 17 (COUI):
+     * 20dp rounded pure #FFFFFF (Light) / #1C1C1E (Dark) card, subtle 0.75dp border,
+     * crisp Fluent TABS_REGULAR + CHEVRON_RIGHT icons, and clean COUI padding & typography.
+     */
+    private static void styleArchivedTabsCard(View itemView, boolean isDark) {
+        if (itemView == null) return;
+        Context ctx = itemView.getContext();
+        View card = itemView.findViewById(ID_ARCHIVED_CARD_VIEW);
+        View inner = itemView.findViewById(ID_ARCHIVED_INNER);
+        String wantTag = "coui_archived_styled_" + (isDark ? "d" : "l");
+        boolean already = wantTag.equals(itemView.getTag())
+                && (card == null || card.getBackgroundTintList() == null)
+                && (inner == null || inner.getBackground() instanceof CouiHubPillGradientDrawable);
+        if (already) return;
+        itemView.setTag(wantTag);
+
+        final float radiusPx = dpF(ctx, 20f);
+        itemView.setBackground(null);
+        itemView.setBackgroundTintList(null);
+
+        if (card != null) {
+            card.setBackgroundTintList(null);
+            card.setElevation(0f);
+            card.setTranslationZ(0f);
+            try {
+                Method setCardBg = card.getClass().getMethod("setCardBackgroundColor", int.class);
+                setCardBg.invoke(card, Color.TRANSPARENT);
+            } catch (Throwable ignored) {}
+            try {
+                Method setCardElev = card.getClass().getMethod("setCardElevation", float.class);
+                setCardElev.invoke(card, 0f);
+            } catch (Throwable ignored) {}
+            try {
+                Method setRad = card.getClass().getMethod("setRadius", float.class);
+                setRad.invoke(card, radiusPx);
+            } catch (Throwable ignored) {}
+            card.setBackground(null);
+            card.setOutlineProvider(new ViewOutlineProvider() {
+                @Override
+                public void getOutline(View v, Outline outline) {
+                    outline.setRoundRect(0, 0, v.getWidth(), v.getHeight(), radiusPx);
+                }
+            });
+            card.setClipToOutline(true);
+            ViewGroup.LayoutParams clp = card.getLayoutParams();
+            if (clp instanceof ViewGroup.MarginLayoutParams) {
+                ViewGroup.MarginLayoutParams mlp = (ViewGroup.MarginLayoutParams) clp;
+                int wantH = dp(ctx, 2);
+                int wantV = dp(ctx, 6);
+                if (mlp.leftMargin != wantH || mlp.rightMargin != wantH
+                        || mlp.topMargin != wantV || mlp.bottomMargin != wantV) {
+                    mlp.leftMargin = wantH;
+                    mlp.rightMargin = wantH;
+                    mlp.topMargin = wantV;
+                    mlp.bottomMargin = wantV;
+                    card.setLayoutParams(mlp);
+                }
+            }
+        }
+
+        View surfaceTarget = (inner != null) ? inner : card;
+        if (surfaceTarget != null) {
+            surfaceTarget.setBackgroundTintList(null);
+            Drawable cur = surfaceTarget.getBackground();
+            if (cur instanceof CouiHubPillGradientDrawable) {
+                ((CouiHubPillGradientDrawable) cur).setDarkMode(isDark);
+            } else {
+                surfaceTarget.setBackground(new CouiHubPillGradientDrawable(
+                        ctx, 20f, isDark,
+                        0xFFFFFFFF, 0x0F000000,
+                        0xFF1C1C1E, 0x1AFFFFFF, 0.75f));
+            }
+            int padH = dp(ctx, 14);
+            int padV = dp(ctx, 14);
+            if (surfaceTarget.getPaddingLeft() != padH || surfaceTarget.getPaddingRight() != padH
+                    || surfaceTarget.getPaddingTop() != padV || surfaceTarget.getPaddingBottom() != padV) {
+                surfaceTarget.setPadding(padH, padV, padH, padV);
+            }
+        }
+
+        View startV = itemView.findViewById(ID_ARCHIVED_START_IMAGE);
+        if (startV instanceof ImageView) {
+            ImageView iv = (ImageView) startV;
+            iv.clearColorFilter();
+            iv.setImageTintList(null);
+            Drawable d = iv.getDrawable();
+            if (d instanceof CouiFluentIconDrawable) {
+                ((CouiFluentIconDrawable) d).setDarkMode(isDark);
+            } else {
+                iv.setImageDrawable(new CouiFluentIconDrawable(
+                        ctx, FluentIcons.TABS_REGULAR, isDark, 22f, 0xFF191919, 0xF0FFFFFF));
+                iv.setScaleType(ImageView.ScaleType.CENTER);
+            }
+        }
+
+        View titleV = itemView.findViewById(ID_ARCHIVED_TITLE);
+        if (titleV instanceof TextView) {
+            TextView tv = (TextView) titleV;
+            tv.setTextColor(isDark ? 0xF2FFFFFF : 0xFF191919);
+            tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15.5f);
+            tv.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        }
+
+        View subV = itemView.findViewById(ID_ARCHIVED_SUBTITLE);
+        if (subV instanceof TextView) {
+            TextView tv = (TextView) subV;
+            tv.setTextColor(isDark ? 0xFF8E8E93 : 0xFF666666);
+            tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
+            tv.setTypeface(Typeface.create("sans-serif", Typeface.NORMAL));
+        }
+
+        View endV = itemView.findViewById(ID_ARCHIVED_END_IMAGE);
+        if (endV instanceof ImageView) {
+            ImageView iv = (ImageView) endV;
+            iv.clearColorFilter();
+            iv.setImageTintList(null);
+            Drawable d = iv.getDrawable();
+            if (d instanceof CouiFluentIconDrawable) {
+                ((CouiFluentIconDrawable) d).setDarkMode(isDark);
+            } else {
+                iv.setImageDrawable(new CouiFluentIconDrawable(
+                        ctx, FluentIcons.CHEVRON_RIGHT, isDark, 18f, 0xFF8E8E93, 0xFF636366));
+                iv.setScaleType(ImageView.ScaleType.CENTER);
             }
         }
     }
@@ -1847,38 +2115,46 @@ public final class CouiBrowserUiEnhancer {
      *   radius, 16dp side margins, Fluent search-24-regular icon, translucent Liquid Glass surface + specular rim).
      * - Keeps the 20dp squircle shortcuts card cleanly spaced below with exact 16dp horizontal gutters.
      */
-    private static void styleNtpColors(Activity activity, View root, boolean isDark) {
-        if (activity == null || root == null) return;
+    private static boolean styleNtpColors(Activity activity, View root, boolean isDark) {
+        if (activity == null || root == null) return false;
         View ntpContent = root.findViewById(ID_NTP_CONTENT);
         View ntpScroll = root.findViewById(ID_NTP_SCROLLVIEW);
         View feedRv = root.findViewById(ID_FEED_STREAM_RV);
-        if (ntpContent == null && ntpScroll == null && feedRv == null) return;
+        if (ntpContent == null && ntpScroll == null && feedRv == null) return false;
 
         int canvasCol = isDark ? 0xFF000000 : 0xFFF0F1F3;
         int cardCol = isDark ? 0xFF1C1C1E : 0xFFFFFFFF;
         int tileCircleCol = isDark ? 0xFF2C2C2E : 0xFFF0F1F3;
-        int titleCol = isDark ? 0xF2FFFFFF : 0xFF191919;
+        int titleCol = isDark ? 0xF5FFFFFF : 0xFF141414;
         int hintCol = isDark ? 0x8AFFFFFF : 0xFF8C8C8C;
+
+        // Sprint 2 (v9.4): Apply OBreeze Special / User custom Home Screen wallpaper (default: OBreeze Special)
+        boolean hasWallpaper = ObreezeCustomizeEngine.applyNtpWallpaper(
+                activity, root, ntpContent, ntpScroll, feedRv, ID_EDGE_TO_EDGE_BASE, isDark);
 
         View[] canvases = {ntpContent, ntpScroll, feedRv};
         for (View v : canvases) {
             if (v == null) continue;
-            Drawable bg = v.getBackground();
-            if (!(bg instanceof ColorDrawable) || ((ColorDrawable) bg).getColor() != canvasCol) {
-                v.setBackgroundColor(canvasCol);
+            if (!hasWallpaper) {
+                Drawable bg = v.getBackground();
+                if (!(bg instanceof ColorDrawable) || ((ColorDrawable) bg).getColor() != canvasCol) {
+                    v.setBackgroundColor(canvasCol);
+                }
             }
             if (v instanceof ScrollView || v.getClass().getName().contains("RecyclerView")) {
                 v.setOverScrollMode(View.OVER_SCROLL_NEVER);
                 if (v instanceof ViewGroup) attachCouiOverscroll((ViewGroup) v);
             }
-            ViewParent p = v.getParent();
-            if (p instanceof View) {
-                View pv = (View) p;
-                int pid = pv.getId();
-                if (pid != android.R.id.content && pid != ID_EDGE_TO_EDGE_BASE) {
-                    Drawable pbg = pv.getBackground();
-                    if (pbg != null && (!(pbg instanceof ColorDrawable) || ((ColorDrawable) pbg).getColor() != canvasCol)) {
-                        pv.setBackgroundColor(canvasCol);
+            if (!hasWallpaper) {
+                ViewParent p = v.getParent();
+                if (p instanceof View) {
+                    View pv = (View) p;
+                    int pid = pv.getId();
+                    if (pid != android.R.id.content && pid != ID_EDGE_TO_EDGE_BASE) {
+                        Drawable pbg = pv.getBackground();
+                        if (pbg != null && (!(pbg instanceof ColorDrawable) || ((ColorDrawable) pbg).getColor() != canvasCol)) {
+                            pv.setBackgroundColor(canvasCol);
+                        }
                     }
                 }
             }
@@ -1958,6 +2234,12 @@ public final class CouiBrowserUiEnhancer {
             }
             if (headingTv.getCurrentTextColor() != titleCol) {
                 headingTv.setTextColor(titleCol);
+            }
+            if (hasWallpaper) {
+                headingTv.setShadowLayer(dpF(activity, 4f), 0f, dpF(activity, 1.2f),
+                        isDark ? 0x66000000 : 0x44FFFFFF);
+            } else {
+                headingTv.setShadowLayer(0f, 0f, 0f, 0);
             }
             if (headingTv.getVisibility() != View.VISIBLE) {
                 headingTv.setVisibility(View.VISIBLE);
@@ -2178,6 +2460,10 @@ public final class CouiBrowserUiEnhancer {
                 }
             }
         }
+        boolean ntpVisible = (ntpContent != null && ntpContent.isShown())
+                || (ntpScroll != null && ntpScroll.isShown())
+                || (feedRv != null && feedRv.isShown());
+        return hasWallpaper && ntpVisible;
     }
 
     /**
@@ -2582,6 +2868,13 @@ public final class CouiBrowserUiEnhancer {
             if (tv.getCurrentTextColor() != titleCol) {
                 tv.setTextColor(titleCol);
             }
+            boolean hasWp = ObreezeCustomizeEngine.getSavedWallpaperMode(ctx) != ObreezeCustomizeEngine.MODE_DEFAULT;
+            if (hasWp) {
+                tv.setShadowLayer(dpF(ctx, 2.5f), 0f, dpF(ctx, 0.8f),
+                        isDark ? 0x70000000 : 0x55FFFFFF);
+            } else {
+                tv.setShadowLayer(0f, 0f, 0f, 0);
+            }
             tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
             tv.setIncludeFontPadding(false);
             tv.setGravity(Gravity.CENTER_HORIZONTAL);
@@ -2964,7 +3257,8 @@ public final class CouiBrowserUiEnhancer {
             // apply 1.30x statusBarHeight top inset to Tab Switcher, and style NTP to 1:1 COUI tokens.
             enforceBrowserStatusBarAppearance(activity, isDark, isFullscreen);
             applyTabSwitcherTopInset(activity, root, isDark);
-            styleNtpColors(activity, root, isDark);
+            boolean ntpHasWallpaper = styleNtpColors(activity, root, isDark);
+            boolean hideHeaderForWallpaperedNtp = ntpHasWallpaper && !inTabSwitcher && !isFullscreen && !focused;
 
             // 1. Full-width Frosted Liquid Glass Top Header Backdrop on ID_CONTROL_CONTAINER
             //    (Round 12: no longer hard-pinned at y=0; CouiLiquidGlassNavBar drives Echo-Music auto-hide!)
@@ -2975,9 +3269,18 @@ public final class CouiBrowserUiEnhancer {
                 if (controlContainer.getBackground() != null) {
                     controlContainer.setBackground(null);
                 }
-                if (!inTabSwitcher && !isFullscreen) {
-                    if (controlContainer.getVisibility() == View.INVISIBLE) {
-                        controlContainer.setVisibility(View.VISIBLE);
+                if (hideHeaderForWallpaperedNtp) {
+                    if (controlContainer.getAlpha() != 0f) {
+                        controlContainer.setAlpha(0f);
+                    }
+                } else {
+                    if (controlContainer.getAlpha() != 1f) {
+                        controlContainer.setAlpha(1f);
+                    }
+                    if (!inTabSwitcher && !isFullscreen) {
+                        if (controlContainer.getVisibility() == View.INVISIBLE) {
+                            controlContainer.setVisibility(View.VISIBLE);
+                        }
                     }
                 }
             }
@@ -7984,6 +8287,49 @@ public final class CouiBrowserUiEnhancer {
         private final Path pieceClipPath = new Path();
         private boolean inTabSwitcher = false;
         private boolean inNtp = false;
+        private float leftMorphPos = 0f;
+        private float leftMorphVel = 0f;
+        private float leftMorphTarget = 0f;
+        private boolean leftMorphAnimRunning = false;
+        private long leftMorphLastNanos = 0L;
+        private final Choreographer.FrameCallback leftMorphTick = new Choreographer.FrameCallback() {
+            @Override
+            public void doFrame(long frameTimeNanos) {
+                if (!leftMorphAnimRunning) return;
+                float dt = (leftMorphLastNanos == 0L)
+                        ? 0.008f
+                        : Math.max(0.004f, Math.min(0.028f, (frameTimeNanos - leftMorphLastNanos) / 1_000_000_000f));
+                leftMorphLastNanos = frameTimeNanos;
+                float force = (leftMorphTarget - leftMorphPos) * 280f;
+                leftMorphVel = (leftMorphVel + force * dt) * (float) Math.exp(-26f * dt);
+                leftMorphPos += leftMorphVel * dt;
+                float clamped = Math.max(0f, Math.min(1f, leftMorphPos));
+                leftCircleView.setBackToAddMorphProgress(clamped);
+                if (Math.abs(leftMorphTarget - leftMorphPos) < 0.003f && Math.abs(leftMorphVel) < 0.01f) {
+                    leftMorphPos = leftMorphTarget;
+                    leftMorphVel = 0f;
+                    leftMorphAnimRunning = false;
+                    leftCircleView.setBackToAddMorphProgress(leftMorphTarget);
+                } else {
+                    Choreographer.getInstance().postFrameCallback(this);
+                }
+            }
+        };
+
+        private void setLeftBackToAddTarget(boolean toAdd) {
+            float tgt = toAdd ? 1f : 0f;
+            if (Math.abs(leftMorphTarget - tgt) < 0.001f && !leftMorphAnimRunning) {
+                leftCircleView.setBackToAddMorphProgress(tgt);
+                return;
+            }
+            leftMorphTarget = tgt;
+            leftCircleView.setContentDescription(toAdd ? "New tab" : "Back");
+            if (!leftMorphAnimRunning) {
+                leftMorphAnimRunning = true;
+                leftMorphLastNanos = 0L;
+                Choreographer.getInstance().postFrameCallback(leftMorphTick);
+            }
+        }
         private View activeBackdropSource = null;
         private boolean isRecordingViewBackdrop = false;
         private boolean viewBackdropValid = false;
@@ -8123,6 +8469,7 @@ public final class CouiBrowserUiEnhancer {
                     }
                 }
             } else if (inNtp) {
+                h = h * 31 + ObreezeCustomizeEngine.getWallpaperVersion();
                 View ntpContent = source.findViewById(ID_NTP_CONTENT);
                 if (ntpContent != null) {
                     h = h * 31 + ntpContent.getTop();
@@ -8970,6 +9317,7 @@ public final class CouiBrowserUiEnhancer {
                     if (nowInTabSwitcher != inTabSwitcher) {
                         inTabSwitcher = nowInTabSwitcher;
                         stateChanged = true;
+                        setLeftBackToAddTarget(inTabSwitcher);
                         if (inTabSwitcher) {
                             selectedCenterIndex = 2; // Tabs active
                             viewBackdropDirty = true;
@@ -9260,6 +9608,10 @@ public final class CouiBrowserUiEnhancer {
 
         @Override
         protected void onDetachedFromWindow() {
+            if (leftMorphAnimRunning) {
+                leftMorphAnimRunning = false;
+                Choreographer.getInstance().removeFrameCallback(leftMorphTick);
+            }
             removeCallbacks(mediaBlurRecheckRunnable);
             removeCallbacks(verifyHiddenSettledRunnable);
             getViewTreeObserver().removeOnPreDrawListener(preDrawListener);
@@ -9413,6 +9765,27 @@ public final class CouiBrowserUiEnhancer {
             }
         }
 
+        void openCustomizePage() {
+            int sb = sTopInsetPx > 0 ? sTopInsetPx : systemStatusBarHeight(activity);
+            ObreezeCustomizeEngine.showCustomizeOverlay(activity, isDark, sb, currentBottomPadPx, new Runnable() {
+                @Override
+                public void run() {
+                    View decor = (activity.getWindow() != null) ? activity.getWindow().getDecorView() : null;
+                    if (decor != null) {
+                        styleTopAddressBarGlass(activity, decor, isDark,
+                                blurController != null && blurController.isBlurActive());
+                    }
+                    viewBackdropValid = false;
+                    viewBackdropDirty = true;
+                    lastViewScrollHash = 0;
+                    leftCircleView.invalidate();
+                    centerPillView.invalidate();
+                    rightCircleView.invalidate();
+                    if (flyoutOverlay != null) flyoutOverlay.invalidateCard();
+                }
+            });
+        }
+
         private void dispatchNavAction(int action) {
             performCouiHaptic(this);
             try {
@@ -9429,7 +9802,16 @@ public final class CouiBrowserUiEnhancer {
                 }
                 switch (action) {
                     case ACTION_BACK:
-                        activity.onBackPressed();
+                        if (inTabSwitcher) {
+                            boolean opened = dispatchChromiumMenuAction(activity, MENU_NEW_TAB);
+                            if (!opened) {
+                                View tabHolder = decor.findViewById(ID_TAB_SWITCHER_HOLDER);
+                                View newTabBtn = (tabHolder != null) ? tabHolder.findViewById(ID_HUB_NEW_TAB_BUTTON) : null;
+                                if (newTabBtn != null) newTabBtn.performClick();
+                            }
+                        } else {
+                            activity.onBackPressed();
+                        }
                         break;
                     case ACTION_SEARCH:
                         View urlBar = decor.findViewById(ID_URL_BAR);
@@ -9483,6 +9865,7 @@ public final class CouiBrowserUiEnhancer {
             private float touchY = -1f;
             private float spotlightAlpha = 0f;
             private float menuMorph = 0f; // 0 = ≡ (Fluent navigation), 1 = × (Fluent dismiss) driven by Rive C++ state machine
+            private float backToAddMorph = 0f; // 0 = ← (Back), 1 = + (New Tab in Tab Switcher)
             private boolean extGestureActive = false;
             private boolean extMovedBeyondTap = false;
             private float downRawX = 0f;
@@ -9519,6 +9902,13 @@ public final class CouiBrowserUiEnhancer {
             void setMenuMorphProgress(float m) {
                 if (!isBack && Math.abs(menuMorph - m) > 0.002f) {
                     menuMorph = m;
+                    invalidate();
+                }
+            }
+
+            void setBackToAddMorphProgress(float m) {
+                if (isBack && Math.abs(backToAddMorph - m) > 0.002f) {
+                    backToAddMorph = m;
                     invalidate();
                 }
             }
@@ -9630,7 +10020,37 @@ public final class CouiBrowserUiEnhancer {
                 float cx = w * 0.5f;
                 float cy = h * 0.5f;
                 if (isBack) {
-                    FluentIcons.drawCentered(canvas, FluentIcons.BACK, cx, cy, dpF(getContext(), 23.0f), iconFillPaint);
+                    if (backToAddMorph <= 0.01f) {
+                        FluentIcons.drawCentered(canvas, FluentIcons.BACK, cx, cy, dpF(getContext(), 23.0f), iconFillPaint);
+                    } else if (backToAddMorph >= 0.99f) {
+                        FluentIcons.drawCentered(canvas, FluentIcons.ADD, cx, cy, dpF(getContext(), 23.0f), iconFillPaint);
+                    } else {
+                        float t = Math.max(0f, Math.min(1f, backToAddMorph));
+                        int baseAlpha = Color.alpha(fgCol);
+                        float backAlpha = (float) Math.pow(1f - t, 1.15f);
+                        float addAlpha = (float) Math.pow(t, 1.15f);
+                        if (backAlpha > 0.02f) {
+                            int s1 = canvas.save();
+                            canvas.translate(cx, cy);
+                            canvas.rotate(-90f * t);
+                            float sc = 1f - 0.34f * t;
+                            canvas.scale(sc, sc);
+                            iconFillPaint.setAlpha(Math.round(baseAlpha * backAlpha));
+                            FluentIcons.drawCentered(canvas, FluentIcons.BACK, 0f, 0f, dpF(getContext(), 23.0f), iconFillPaint);
+                            canvas.restoreToCount(s1);
+                        }
+                        if (addAlpha > 0.02f) {
+                            int s2 = canvas.save();
+                            canvas.translate(cx, cy);
+                            canvas.rotate(90f * (1f - t));
+                            float sc = 0.66f + 0.34f * t;
+                            canvas.scale(sc, sc);
+                            iconFillPaint.setAlpha(Math.round(baseAlpha * addAlpha));
+                            FluentIcons.drawCentered(canvas, FluentIcons.ADD, 0f, 0f, dpF(getContext(), 23.0f), iconFillPaint);
+                            canvas.restoreToCount(s2);
+                        }
+                        iconFillPaint.setColor(fgCol);
+                    }
                 } else if (menuMorph <= 0.01f) {
                     FluentIcons.drawCentered(canvas, FluentIcons.MENU_REGULAR, cx, cy, dpF(getContext(), 23.0f), iconFillPaint);
                 } else if (menuMorph >= 0.99f) {
@@ -10104,6 +10524,7 @@ public final class CouiBrowserUiEnhancer {
         private static final int ICON_STAR = 12;
         private static final int ICON_SAVE = 13;
         private static final int ICON_RELOAD = 14;
+        private static final int ICON_CUSTOMIZE = 15;
 
         private static final MenuItemSpec[] MENU_ITEMS = {
             new MenuItemSpec(MENU_NEW_TAB, "New tab", ICON_NEW_TAB),
@@ -10112,6 +10533,7 @@ public final class CouiBrowserUiEnhancer {
             new MenuItemSpec(MENU_HISTORY, "History", ICON_HISTORY),
             new MenuItemSpec(MENU_DOWNLOADS, "Downloads", ICON_DOWNLOADS),
             new MenuItemSpec(MENU_EXTENSIONS, "Extensions", ICON_EXTENSIONS),
+            new MenuItemSpec(MENU_CUSTOMIZE, "Customize", ICON_CUSTOMIZE),
             new MenuItemSpec(MENU_SHARE, "Share", ICON_SHARE),
             new MenuItemSpec(MENU_FIND_IN_PAGE, "Find in page", ICON_FIND),
             new MenuItemSpec(MENU_DESKTOP_SITE, "Desktop site", ICON_DESKTOP),
@@ -10366,8 +10788,8 @@ public final class CouiBrowserUiEnhancer {
             sv.addView(listContainer, new FrameLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
-            int maxListH = Math.min(dp(activity, 456),
-                    Math.round(activity.getResources().getDisplayMetrics().heightPixels * 0.56f));
+            int maxListH = Math.min(dp(activity, 504),
+                    Math.round(activity.getResources().getDisplayMetrics().heightPixels * 0.62f));
             cardView.addView(sv, new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
             cardView.setMaxHeight(maxListH + dp(activity, 58));
@@ -10416,7 +10838,11 @@ public final class CouiBrowserUiEnhancer {
                     public void onClick(View v) {
                         performCouiHaptic(v);
                         dismiss();
-                        dispatchChromiumMenuAction(activity, item.id);
+                        if (item.id == MENU_CUSTOMIZE) {
+                            if (navBar != null) navBar.openCustomizePage();
+                        } else {
+                            dispatchChromiumMenuAction(activity, item.id);
+                        }
                     }
                 });
                 listContainer.addView(row, new LinearLayout.LayoutParams(
@@ -10637,6 +11063,7 @@ public final class CouiBrowserUiEnhancer {
                     case ICON_DOWNLOADS: return FluentIcons.DOWNLOADS;
                     case ICON_SAVE: return FluentIcons.DOWNLOAD_PAGE;
                     case ICON_EXTENSIONS: return FluentIcons.EXTENSIONS;
+                    case ICON_CUSTOMIZE: return FluentIcons.CUSTOMIZE;
                     case ICON_SHARE: return FluentIcons.SHARE;
                     case ICON_FIND: return FluentIcons.FIND_IN_PAGE;
                     case ICON_DESKTOP: return FluentIcons.DESKTOP_SITE;
