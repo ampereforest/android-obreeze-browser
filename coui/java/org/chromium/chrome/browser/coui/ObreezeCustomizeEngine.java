@@ -89,6 +89,7 @@ public final class ObreezeCustomizeEngine {
     private static long sCachedCustomMtime = -1L;
     private static int sWallpaperVersion = 1;
     private static final java.util.WeakHashMap<View, Integer> sSavedHostTopMargins = new java.util.WeakHashMap<>();
+    private static final java.util.WeakHashMap<View, Boolean> sHostLayoutGuarded = new java.util.WeakHashMap<>();
 
     private ObreezeCustomizeEngine() {}
 
@@ -206,24 +207,22 @@ public final class ObreezeCustomizeEngine {
             return false;
         }
 
-        // Extend NTP host to y = 0 behind status bar while preserving scroll content offset
-        ViewGroup.LayoutParams hostLp = host.getLayoutParams();
-        if (hostLp instanceof ViewGroup.MarginLayoutParams) {
-            ViewGroup.MarginLayoutParams hmlp = (ViewGroup.MarginLayoutParams) hostLp;
-            if (hmlp.topMargin > 0) {
-                int origTop = hmlp.topMargin;
-                sSavedHostTopMargins.put(host, origTop);
-                hmlp.topMargin = 0;
-                host.setLayoutParams(hmlp);
-                View padTarget = (feedRv != null) ? feedRv : ntpScroll;
-                if (padTarget != null && padTarget.getPaddingTop() < origTop) {
-                    if (padTarget instanceof ViewGroup) {
-                        ((ViewGroup) padTarget).setClipToPadding(false);
+        // Extend NTP host to y = 0 behind status bar while preserving scroll content offset,
+        // AND attach a layout guard so Chromium can never push host back to topMargin=135 on Tab->Home!
+        final View padTargetFinal = (feedRv != null) ? feedRv : ntpScroll;
+        lockHostTopToZero(host, padTargetFinal);
+        if (!Boolean.TRUE.equals(sHostLayoutGuarded.get(host))) {
+            sHostLayoutGuarded.put(host, Boolean.TRUE);
+            final ViewGroup guardedHost = host;
+            final Context appCtx = activity.getApplicationContext();
+            guardedHost.addOnLayoutChangeListener(new View.OnLayoutChangeListener() {
+                @Override
+                public void onLayoutChange(View v, int l, int t, int r, int b, int ol, int ot, int orr, int ob) {
+                    if (getSavedWallpaperMode(appCtx) != MODE_DEFAULT) {
+                        lockHostTopToZero(guardedHost, padTargetFinal);
                     }
-                    padTarget.setPadding(padTarget.getPaddingLeft(), origTop,
-                            padTarget.getPaddingRight(), padTarget.getPaddingBottom());
                 }
-            }
+            });
         }
 
         ObreezeWallpaperView wpView;
@@ -271,6 +270,27 @@ public final class ObreezeCustomizeEngine {
             }
         }
         return true;
+    }
+
+    private static void lockHostTopToZero(ViewGroup host, View padTarget) {
+        if (host == null) return;
+        ViewGroup.LayoutParams hostLp = host.getLayoutParams();
+        if (hostLp instanceof ViewGroup.MarginLayoutParams) {
+            ViewGroup.MarginLayoutParams hmlp = (ViewGroup.MarginLayoutParams) hostLp;
+            if (hmlp.topMargin > 0) {
+                int origTop = hmlp.topMargin;
+                sSavedHostTopMargins.put(host, origTop);
+                hmlp.topMargin = 0;
+                host.setLayoutParams(hmlp);
+                if (padTarget != null && padTarget.getPaddingTop() < origTop) {
+                    if (padTarget instanceof ViewGroup) {
+                        ((ViewGroup) padTarget).setClipToPadding(false);
+                    }
+                    padTarget.setPadding(padTarget.getPaddingLeft(), origTop,
+                            padTarget.getPaddingRight(), padTarget.getPaddingBottom());
+                }
+            }
+        }
     }
 
     private static ViewGroup findNtpWallpaperHost(

@@ -839,27 +839,20 @@ public final class CouiBrowserUiEnhancer {
         if (activity == null || root == null) return;
         View tabHolder = root.findViewById(ID_TAB_SWITCHER_HOLDER);
         if (tabHolder == null) return;
-        int sb = sTopInsetPx > 0 ? sTopInsetPx : systemStatusBarHeight(activity);
-        if (sb <= 0) sb = dp(activity, 36);
-        int wantTop = Math.round(sb * 1.30f);
-        if (tabHolder.getPaddingTop() != wantTop) {
-            tabHolder.setPadding(tabHolder.getPaddingLeft(), wantTop,
+        // Sprint 3: ALWAYS keep tabHolder paddingTop=0 and transparent background so:
+        //  (1) HubContainerView & ShrinkExpandImageView never start shifted down on frame 0,
+        //  (2) tabHolder never flashes solid #F0F1F3 before ShrinkExpand starts or lingers at y=0..317 on exit.
+        if (tabHolder.getPaddingTop() != 0) {
+            tabHolder.setPadding(tabHolder.getPaddingLeft(), 0,
                     tabHolder.getPaddingRight(), tabHolder.getPaddingBottom());
-            if (tabHolder instanceof ViewGroup) {
-                ((ViewGroup) tabHolder).setClipToPadding(false);
-            }
+        }
+        if (tabHolder.getBackground() != null) {
+            tabHolder.setBackground(null);
         }
         boolean visible = (tabHolder.getVisibility() == View.VISIBLE
                 && tabHolder instanceof ViewGroup && ((ViewGroup) tabHolder).getChildCount() > 0);
-        int wantBg = isDark ? 0xFF000000 : 0xFFF0F1F3;
         if (visible) {
-            Drawable bg = tabHolder.getBackground();
-            if (!(bg instanceof ColorDrawable) || ((ColorDrawable) bg).getColor() != wantBg) {
-                tabHolder.setBackgroundColor(wantBg);
-            }
             styleTabSwitcherColors(activity, tabHolder, isDark);
-        } else if (tabHolder.getBackground() != null) {
-            tabHolder.setBackground(null);
         }
     }
 
@@ -880,15 +873,15 @@ public final class CouiBrowserUiEnhancer {
         if (activity == null || tabHolder == null) return;
         int canvasCol = isDark ? 0xFF000000 : 0xFFF0F1F3;
 
-        // Round 20: Keep tabHolder paddingTop = 0 so HubContainerView (Lt47) stays at y = 0 and
-        // ShrinkExpandImageView aligns pixel-for-pixel with CompositorViewHolder during open/close!
+        // Round 20 + Sprint 3: Keep tabHolder paddingTop = 0 AND background transparent so
+        // HubContainerView / ShrinkExpandImageView align 1:1 with CompositorViewHolder and
+        // fading hub_main_container cleanly reveals live NTP wallpaper / top address bar at y=0..317!
         if (tabHolder.getPaddingTop() != 0) {
             tabHolder.setPadding(tabHolder.getPaddingLeft(), 0,
                     tabHolder.getPaddingRight(), tabHolder.getPaddingBottom());
         }
-        Drawable thBg = tabHolder.getBackground();
-        if (!(thBg instanceof ColorDrawable) || ((ColorDrawable) thBg).getColor() != canvasCol) {
-            tabHolder.setBackgroundColor(canvasCol);
+        if (tabHolder.getBackground() != null) {
+            tabHolder.setBackground(null);
         }
 
         // Base canvas color lives ONLY on hub_main_container; pane host, RecyclerView, and hub_toolbar
@@ -1118,8 +1111,8 @@ public final class CouiBrowserUiEnhancer {
         } else {
             box.setBackground(new CouiHubPillGradientDrawable(
                     ctx, 22f, dark,
-                    0xCCFFFFFF, 0x22000000,
-                    0xB8222226, 0x2AFFFFFF, 0.85f));
+                    0xA6FFFFFF, 0x1E000000,
+                    0x9E242428, 0x2AFFFFFF, 0.85f));
         }
         box.setElevation(0f);
         box.setMinimumHeight(dp(ctx, 42));
@@ -1297,6 +1290,26 @@ public final class CouiBrowserUiEnhancer {
             super.onDetachedFromWindow();
         }
 
+        /**
+         * Sprint 3: Zero-brightness-shift saturation boost for CouiHubTopBlurView so uncolored
+         * #F0F1F3 (Light) / #000000 (Dark) canvas pixels stay bit-exact with ZERO white band at
+         * scroll top, while colorful tab thumbnails gliding underneath stay vibrant & frosted!
+         */
+        private static ColorMatrixColorFilter createHubBlurColorFilter(boolean dark) {
+            float sat = dark ? 1.16f : 1.26f;
+            float invSat = 1.0f - sat;
+            float r = 0.213f * invSat;
+            float g = 0.715f * invSat;
+            float b = 0.072f * invSat;
+            ColorMatrix cm = new ColorMatrix(new float[]{
+                r + sat, g,       b,       0f, 0f,
+                r,       g + sat, b,       0f, 0f,
+                r,       g,       b + sat, 0f, 0f,
+                0f,      0f,      0f,      1f, 0f
+            });
+            return new ColorMatrixColorFilter(cm);
+        }
+
         void refreshBackdrop() {
             if (effectFailed || Build.VERSION.SDK_INT < 31 || backdropNode == null
                     || isRecording || !isShown() || sourceView == null || !sourceView.isShown()) {
@@ -1324,15 +1337,15 @@ public final class CouiBrowserUiEnhancer {
                 }
 
                 if (rw != lastEffectW || rh != lastEffectH || isDark != lastEffectDark) {
-                    float blurPx = dpF(getContext(), 13f) * SCALE;
+                    float blurPx = dpF(getContext(), 15f) * SCALE;
                     RenderEffect blur = RenderEffect.createBlurEffect(blurPx, blurPx, Shader.TileMode.CLAMP);
                     RenderEffect eff = RenderEffect.createColorFilterEffect(
-                            CouiLiquidGlassNavBar.createVibrancyColorFilter(isDark), blur);
+                            createHubBlurColorFilter(isDark), blur);
                     if (Build.VERSION.SDK_INT >= 33) {
                         try {
                             RuntimeShader feather = new RuntimeShader(CouiTopProgressiveBlurView.FEATHER_AGSL);
                             feather.setFloatUniform("uHeight", (float) rh);
-                            feather.setFloatUniform("uFadeStart", rh * 0.68f);
+                            feather.setFloatUniform("uFadeStart", rh * 0.62f);
                             eff = RenderEffect.createChainEffect(
                                     RenderEffect.createRuntimeShaderEffect(feather, "content"), eff);
                         } catch (Throwable ignored) {}
@@ -1372,19 +1385,18 @@ public final class CouiBrowserUiEnhancer {
                     lastScrimH = h;
                     lastScrimDark = isDark;
                     int[] cols = isDark
-                            ? new int[]{0xA6000000, 0x6A000000, 0x26000000, 0x00000000}
-                            : new int[]{0x96F0F1F3, 0x5EF0F1F3, 0x24F0F1F3, 0x00F0F1F3};
-                    float[] stops = new float[]{0.0f, 0.54f, 0.84f, 1.0f};
+                            ? new int[]{0x66000000, 0x38000000, 0x10000000, 0x00000000}
+                            : new int[]{0x4AF0F1F3, 0x26F0F1F3, 0x08F0F1F3, 0x00F0F1F3};
+                    float[] stops = new float[]{0.0f, 0.52f, 0.84f, 1.0f};
                     cachedScrim = new LinearGradient(0f, 0f, 0f, h, cols, stops, Shader.TileMode.CLAMP);
                 }
                 scrimPaint.setShader(cachedScrim);
                 canvas.drawRect(0f, 0f, w, h, scrimPaint);
             } else {
-                // Frame-0 pre-record fallback: smooth frosted canvas gradient so scrolled cards never
-                // flash unblurred behind the status bar on shrink frame 0 before RenderNode records!
+                // Frame-0 pre-record fallback: exact canvas tone (#F0F1F3 / #000000) feathered smoothly
                 int[] fbCols = isDark
-                        ? new int[]{0xEC000000, 0xD0000000, 0x5C000000, 0x00000000}
-                        : new int[]{0xECF0F1F3, 0xD0F0F1F3, 0x5CF0F1F3, 0x00F0F1F3};
+                        ? new int[]{0xC8000000, 0x80000000, 0x24000000, 0x00000000}
+                        : new int[]{0xC8F0F1F3, 0x80F0F1F3, 0x24F0F1F3, 0x00F0F1F3};
                 float[] fbStops = new float[]{0.0f, 0.56f, 0.86f, 1.0f};
                 scrimPaint.setShader(new LinearGradient(0f, 0f, 0f, h, fbCols, fbStops, Shader.TileMode.CLAMP));
                 canvas.drawRect(0f, 0f, w, h, scrimPaint);
@@ -1518,12 +1530,11 @@ public final class CouiBrowserUiEnhancer {
      */
     static void enforceTabSwitcherNoBlueFast(Activity activity, View tabHolder, boolean isDark) {
         if (activity == null || tabHolder == null || tabHolder.getVisibility() != View.VISIBLE) return;
-        int wantBg = isDark ? 0xFF000000 : 0xFFF0F1F3;
-        Drawable thBg = tabHolder.getBackground();
-        if (!(thBg instanceof ColorDrawable) || ((ColorDrawable) thBg).getColor() != wantBg) {
-            tabHolder.setBackgroundColor(wantBg);
+        // Sprint 3: Keep tabHolder transparent & paddingTop = 0 so fading hub_main_container reveals
+        // live NTP wallpaper / frosted top address bar cleanly at y=0..317 with zero white-bar snap!
+        if (tabHolder.getBackground() != null) {
+            tabHolder.setBackground(null);
         }
-        // Round 20: tabHolder MUST stay at paddingTop = 0 so HubContainerView aligns 1:1 with CompositorViewHolder!
         if (tabHolder.getPaddingTop() != 0) {
             tabHolder.setPadding(tabHolder.getPaddingLeft(), 0,
                     tabHolder.getPaddingRight(), tabHolder.getPaddingBottom());
@@ -3258,7 +3269,10 @@ public final class CouiBrowserUiEnhancer {
             enforceBrowserStatusBarAppearance(activity, isDark, isFullscreen);
             applyTabSwitcherTopInset(activity, root, isDark);
             boolean ntpHasWallpaper = styleNtpColors(activity, root, isDark);
-            boolean hideHeaderForWallpaperedNtp = ntpHasWallpaper && !inTabSwitcher && !isFullscreen && !focused;
+            // Sprint 3: Keep control_container transparent for wallpapered NTP even while Tab Switcher
+            // is transitioning (so fading hub_main_container reveals full-bleed wallpaper at y=0..317
+            // instead of an opaque 320px white header bar!).
+            boolean hideHeaderForWallpaperedNtp = ntpHasWallpaper && !isFullscreen && !focused;
 
             // 1. Full-width Frosted Liquid Glass Top Header Backdrop on ID_CONTROL_CONTAINER
             //    (Round 12: no longer hard-pinned at y=0; CouiLiquidGlassNavBar drives Echo-Music auto-hide!)
@@ -9245,6 +9259,28 @@ public final class CouiBrowserUiEnhancer {
             barsAutoHideAnim.start();
         }
 
+        /** Returns Chromium's active ShrinkExpandImageView (Ljfe) inside HubContainerView, or null at rest. */
+        private static View findHubShrinkExpandView(View tabHolder) {
+            if (!(tabHolder instanceof ViewGroup)) return null;
+            ViewGroup th = (ViewGroup) tabHolder;
+            for (int i = 0; i < th.getChildCount(); i++) {
+                View hc = th.getChildAt(i);
+                if (hc instanceof ViewGroup) {
+                    ViewGroup hcg = (ViewGroup) hc;
+                    for (int j = 0; j < hcg.getChildCount(); j++) {
+                        View sub = hcg.getChildAt(j);
+                        if (sub instanceof ImageView && sub.getVisibility() == View.VISIBLE) {
+                            return sub;
+                        }
+                    }
+                }
+            }
+            return null;
+        }
+
+        private float lastHubToolbarAlpha = -1f;
+        private boolean hubTransitionExpanding = false;
+
         private final ViewTreeObserver.OnPreDrawListener preDrawListener = new ViewTreeObserver.OnPreDrawListener() {
             @Override
             public boolean onPreDraw() {
@@ -9290,36 +9326,91 @@ public final class CouiBrowserUiEnhancer {
                     View tabHolder = cachedTabHolder;
                     boolean nowInTabSwitcher = (tabHolder != null && tabHolder.getVisibility() == View.VISIBLE
                             && tabHolder instanceof ViewGroup && ((ViewGroup) tabHolder).getChildCount() > 0);
-                    // Round 17: Unthrottled O(1) pre-draw guard on EVERY frame Tab Switcher is visible
-                    // so Chromium's HubToolbarViewBinder slate-blue tint NEVER reaches SurfaceFlinger,
-                    // AND accelerate hub_toolbar hide during Hub dismissal so "Search your tabs" NEVER
-                    // overlaps the expanding NTP thumbnail's "Search" heading!
+                    // Sprint 3 Pass 2: Direction-aware zero-ghosting pre-draw sync on EVERY Hub frame:
+                    //  - Shrink (Home/Webpage -> Tabs): keep hubMain transparent on frame 0 before Ljfe attaches
+                    //    (zero blank flash), then ramp hubMain swiftly to 1.0 behind shrinking card (zero double text).
+                    //  - Expand (Tabs -> Home/Webpage): keep hubMain opaque while Ljfe is small down in the grid
+                    //    (zero double "Search" peeking above card), fade top blur swiftly, and dissolve hubMain
+                    //    cleanly to 0.0 as Ljfe sweeps past y=620->335 so live wallpaper / frosted address bar
+                    //    at y=0..317 meets Ljfe seamlessly with ZERO white bar and ZERO vertical jump!
                     if (nowInTabSwitcher) {
                         enforceTabSwitcherNoBlueFast(activity, tabHolder, isDark);
+                        View ljfe = findHubShrinkExpandView(tabHolder);
                         View hubToolbar = tabHolder.findViewById(ID_HUB_TOOLBAR);
-                        if (hubToolbar != null) {
-                            if (hubToolbar.getVisibility() == View.INVISIBLE) {
-                                hubToolbar.setVisibility(View.VISIBLE);
-                            }
-                            View hubMain = tabHolder.findViewById(ID_HUB_MAIN_CONTAINER);
-                            if (hubMain != null) {
-                                View bv = hubMain.findViewWithTag(HUB_TOP_BLUR_TAG);
-                                if (bv != null) {
-                                    // Keep CouiHubTopBlurView at full alpha while Hub is visible (below ShrinkExpandImageView)
-                                    // so scrolled tab cards NEVER flash unblurred behind the status bar on shrink/expand frame 0!
-                                    if (bv.getAlpha() != 1f) {
-                                        bv.setAlpha(1f);
+                        View hubMain = tabHolder.findViewById(ID_HUB_MAIN_CONTAINER);
+                        if (hubMain != null) {
+                            View bv = hubMain.findViewWithTag(HUB_TOP_BLUR_TAG);
+                            boolean toolbarFading = (hubToolbar != null)
+                                    && (hubToolbar.getVisibility() != View.VISIBLE || hubToolbar.getAlpha() < 0.995f);
+                            if (ljfe != null || toolbarFading) {
+                                float htAlpha = (hubToolbar != null && hubToolbar.getVisibility() == View.VISIBLE)
+                                        ? hubToolbar.getAlpha() : 0f;
+                                if (lastHubToolbarAlpha < 0f) {
+                                    hubTransitionExpanding = (htAlpha > 0.5f);
+                                } else if (htAlpha < lastHubToolbarAlpha - 0.005f) {
+                                    hubTransitionExpanding = true;
+                                } else if (htAlpha > lastHubToolbarAlpha + 0.005f) {
+                                    hubTransitionExpanding = false;
+                                }
+                                lastHubToolbarAlpha = htAlpha;
+
+                                float mainFade;
+                                float blurFade;
+                                if (hubTransitionExpanding) {
+                                    float norm = Math.max(0f, Math.min(1f, (htAlpha - 0.12f) / 0.88f));
+                                    blurFade = norm * norm;
+                                    if (ljfe != null && ljfe.getHeight() > 0) {
+                                        float curTop = ljfe.getTop() + ljfe.getTranslationY()
+                                                + ljfe.getPivotY() * (1f - ljfe.getScaleY());
+                                        float topSpan = dpF(activity, 95f);
+                                        float topFloor = (cachedControlContainer != null && cachedControlContainer.getHeight() > 0)
+                                                ? cachedControlContainer.getHeight() + dpF(activity, 8f)
+                                                : dpF(activity, 108f);
+                                        float posFade = Math.max(0f, Math.min(1f, (curTop - topFloor) / topSpan));
+                                        mainFade = Math.min(1f, posFade * posFade);
+                                        if (htAlpha < 0.10f) mainFade = 0f;
+                                    } else {
+                                        mainFade = blurFade;
+                                    }
+                                } else {
+                                    // Entering Tab Switcher (Shrink)
+                                    if (ljfe == null) {
+                                        mainFade = 0f;
+                                        blurFade = 0f;
+                                    } else {
+                                        mainFade = Math.max(0f, Math.min(1f, 0.35f + htAlpha * 1.45f));
+                                        blurFade = Math.max(0f, Math.min(1f, htAlpha * 1.25f));
                                     }
                                 }
+                                if (Math.abs(hubMain.getAlpha() - mainFade) > 0.005f) {
+                                    hubMain.setAlpha(mainFade);
+                                }
+                                if (bv != null && Math.abs(bv.getAlpha() - blurFade) > 0.005f) {
+                                    bv.setAlpha(blurFade);
+                                }
+                                boolean ntpWpNow = styleNtpColors(activity, decor, isDark);
+                                if (cachedControlContainer != null) {
+                                    boolean urlFocNow = (cachedUrlBar != null && cachedUrlBar.hasFocus());
+                                    float wantCcA = (ntpWpNow && !lastFullscreenState && !urlFocNow) ? 0f : 1f;
+                                    if (cachedControlContainer.getAlpha() != wantCcA) {
+                                        cachedControlContainer.setAlpha(wantCcA);
+                                    }
+                                }
+                            } else {
+                                lastHubToolbarAlpha = -1f;
+                                if (hubMain.getAlpha() != 1f) hubMain.setAlpha(1f);
+                                if (bv != null && bv.getAlpha() != 1f) bv.setAlpha(1f);
                             }
                         }
+                    } else {
+                        lastHubToolbarAlpha = -1f;
                     }
                     if (nowInTabSwitcher != inTabSwitcher) {
                         inTabSwitcher = nowInTabSwitcher;
                         stateChanged = true;
                         setLeftBackToAddTarget(inTabSwitcher);
                         if (inTabSwitcher) {
-                            selectedCenterIndex = 2; // Tabs active
+                            centerPillView.setSelectedIndexAnimated(2); // Tabs active (120Hz spring bounce)
                             viewBackdropDirty = true;
                             lastViewScrollHash = 0;
                             styleTabSwitcherColors(activity, tabHolder, isDark);
@@ -9329,7 +9420,17 @@ public final class CouiBrowserUiEnhancer {
                             if (tabContextFlyoutOverlay != null && tabContextFlyoutOverlay.isOpen()) {
                                 tabContextFlyoutOverlay.dismiss();
                             }
-                            if (selectedCenterIndex == 2) selectedCenterIndex = 1; // Return to Home
+                            if (selectedCenterIndex == 2) {
+                                centerPillView.setSelectedIndexAnimated(1); // Return to Home (120Hz spring bounce)
+                            }
+                            boolean ntpWpNow = styleNtpColors(activity, decor, isDark);
+                            if (cachedControlContainer != null) {
+                                boolean urlFocNow = (cachedUrlBar != null && cachedUrlBar.hasFocus());
+                                float wantCcA = (ntpWpNow && !lastFullscreenState && !urlFocNow) ? 0f : 1f;
+                                if (cachedControlContainer.getAlpha() != wantCcA) {
+                                    cachedControlContainer.setAlpha(wantCcA);
+                                }
+                            }
                         }
                         leftCircleView.invalidate();
                         centerPillView.invalidate();
@@ -9348,6 +9449,16 @@ public final class CouiBrowserUiEnhancer {
                         viewBackdropValid = false;
                         viewBackdropDirty = true;
                         lastViewScrollHash = 0;
+                        // Sprint 3: Apply NTP wallpaper & hide opaque control_container synchronously on frame 0
+                        // (eliminates 1-frame white flash on direct Webpage -> Home transitions!)
+                        boolean ntpWpNow = styleNtpColors(activity, decor, isDark);
+                        if (cachedControlContainer != null) {
+                            boolean urlFocNow = (cachedUrlBar != null && cachedUrlBar.hasFocus());
+                            float wantCcA = (ntpWpNow && !lastFullscreenState && !urlFocNow) ? 0f : 1f;
+                            if (cachedControlContainer.getAlpha() != wantCcA) {
+                                cachedControlContainer.setAlpha(wantCcA);
+                            }
+                        }
                         leftCircleView.invalidate();
                         centerPillView.invalidate();
                         rightCircleView.invalidate();
@@ -10180,20 +10291,142 @@ public final class CouiBrowserUiEnhancer {
             private final RectF dropletRect = new RectF();
 
             private float dropletCenterX = -1f;
+            private float dropletVelX = 0f;
+            private float dropletTargetX = -1f;
             private float dropletScaleX = 1f;
             private float dropletScaleY = 1f;
             private float dropletAlpha = 0f; // 0 at rest — NO permanent circle/pill behind active tab!
+            private float dropletTargetAlpha = 0f;
+            private final float[] itemScale = {1f, 1f, 1f};
+            private final float[] itemScaleVel = {0f, 0f, 0f};
+            private boolean springRunning = false;
+            private long springLastNanos = 0L;
             private float touchX = -1f;
             private float touchY = -1f;
             private float spotlightAlpha = 0f;
             private boolean dragging = false;
             private float downX = 0f;
+            private int downPrevIndex = 1;
             private final int touchSlop;
-            private ValueAnimator dropletAnimator;
             private LinearGradient cachedSheen;
             private LinearGradient cachedRim;
             private int cachedW = -1, cachedH = -1;
             private boolean cachedDark = false;
+
+            /**
+             * Sprint 3: 120Hz Choreographer spring matching ColorOS 17 Gallery (gallery-navmenu.mp4):
+             * glides the frosted selection droplet smoothly across Search/Home/Tabs with velocity stretch
+             * and tactile spring overshoot, paired with a crisp micro-bounce scale on the active icon/label.
+             * Automatically stops Choreographer callbacks once settled (0% idle CPU/battery).
+             */
+            private final Choreographer.FrameCallback pillSpringTick = new Choreographer.FrameCallback() {
+                @Override
+                public void doFrame(long nanos) {
+                    if (!springRunning) return;
+                    float dt = (springLastNanos == 0L)
+                            ? 0.008f
+                            : Math.max(0.004f, Math.min(0.024f, (nanos - springLastNanos) / 1_000_000_000f));
+                    springLastNanos = nanos;
+                    boolean active = false;
+                    int w = getWidth();
+
+                    if (!dragging && w > 0 && dropletTargetX >= 0f) {
+                        // Under-damped spring for smooth glide + ~10% ColorOS bounce overshoot
+                        float dx = dropletTargetX - dropletCenterX;
+                        float force = dx * 320f;
+                        dropletVelX = (dropletVelX + force * dt) * (float) Math.exp(-17.5f * dt);
+                        dropletCenterX += dropletVelX * dt;
+                        float speedFrac = Math.min(1f, Math.abs(dropletVelX) / Math.max(1f, w * 3.0f));
+                        float targetSx = 1f + 0.24f * speedFrac;
+                        float targetSy = 1f - 0.09f * speedFrac;
+                        dropletScaleX += (targetSx - dropletScaleX) * Math.min(1f, dt * 24f);
+                        dropletScaleY += (targetSy - dropletScaleY) * Math.min(1f, dt * 24f);
+                        // Fade transient frosted droplet smoothly once spring nears target so rest stays 1:1 clean
+                        float near = Math.abs(dx) < dpF(getContext(), 6f) && Math.abs(dropletVelX) < dpF(getContext(), 55f)
+                                ? 0f : dropletTargetAlpha;
+                        dropletAlpha += (near - dropletAlpha) * Math.min(1f, dt * (near > dropletAlpha ? 24f : 7.5f));
+                        if (Math.abs(dx) > 0.45f || Math.abs(dropletVelX) > 2.0f
+                                || Math.abs(dropletScaleX - 1f) > 0.004f
+                                || dropletAlpha > 0.012f) {
+                            active = true;
+                        } else {
+                            dropletCenterX = dropletTargetX;
+                            dropletVelX = 0f;
+                            dropletScaleX = 1f;
+                            dropletScaleY = 1f;
+                            dropletAlpha = 0f;
+                            dropletTargetAlpha = 0f;
+                        }
+                    }
+
+                    if (!dragging && spotlightAlpha > 0.01f) {
+                        spotlightAlpha = Math.max(0f, spotlightAlpha - dt * 4.5f);
+                        if (spotlightAlpha > 0.01f) active = true;
+                    }
+
+                    // Per-item icon+label micro-bounce spring (0.80 -> 1.13 -> 0.97 -> 1.00)
+                    for (int i = 0; i < CENTER_ITEM_COUNT; i++) {
+                        float diff = 1f - itemScale[i];
+                        if (Math.abs(diff) > 0.002f || Math.abs(itemScaleVel[i]) > 0.01f) {
+                            float f = diff * 390f;
+                            itemScaleVel[i] = (itemScaleVel[i] + f * dt) * (float) Math.exp(-16.5f * dt);
+                            itemScale[i] += itemScaleVel[i] * dt;
+                            active = true;
+                        } else {
+                            itemScale[i] = 1f;
+                            itemScaleVel[i] = 0f;
+                        }
+                    }
+
+                    invalidate();
+                    if (active) {
+                        Choreographer.getInstance().postFrameCallback(this);
+                    } else {
+                        springRunning = false;
+                    }
+                }
+            };
+
+            private void ensurePillSpringRunning() {
+                if (!springRunning && isAttachedToWindow()) {
+                    springRunning = true;
+                    springLastNanos = 0L;
+                    Choreographer.getInstance().postFrameCallback(pillSpringTick);
+                }
+            }
+
+            void setSelectedIndexAnimated(int newIndex) {
+                int clamped = Math.max(0, Math.min(CENTER_ITEM_COUNT - 1, newIndex));
+                int prev = selectedCenterIndex;
+                selectedCenterIndex = clamped;
+                if (getWidth() <= 0) {
+                    invalidate();
+                    return;
+                }
+                if (dropletCenterX < 0f) {
+                    dropletCenterX = itemCenterX(prev);
+                }
+                if (clamped != prev) {
+                    // Launch smooth sliding liquid-glass droplet + micro-bounce on newly active tab!
+                    dropletTargetX = itemCenterX(clamped);
+                    dropletAlpha = Math.max(dropletAlpha, 0.96f);
+                    dropletTargetAlpha = 0.96f;
+                    itemScale[clamped] = 0.80f;
+                    itemScaleVel[clamped] = 5.2f;
+                    ensurePillSpringRunning();
+                } else {
+                    invalidate();
+                }
+            }
+
+            @Override
+            protected void onDetachedFromWindow() {
+                if (springRunning) {
+                    springRunning = false;
+                    Choreographer.getInstance().removeFrameCallback(pillSpringTick);
+                }
+                super.onDetachedFromWindow();
+            }
 
             CenterCapsuleView(Context ctx) {
                 super(ctx);
@@ -10348,14 +10581,17 @@ public final class CouiBrowserUiEnhancer {
                     dropletRect.set(cx - dropHalfW, cy - dropHalfH, cx + dropHalfW, cy + dropHalfH);
                     float dropR = dropletRect.height() * 0.5f;
 
-                    int aFill = Math.round((isDark ? 56 : 115) * dropletAlpha);
                     dropletFillPaint.setShader(null);
-                    dropletFillPaint.setColor(Color.argb(aFill, 255, 255, 255));
+                    if (isDark) {
+                        dropletFillPaint.setColor(Color.argb(Math.round(74 * dropletAlpha), 255, 255, 255));
+                        dropletRimPaint.setColor(Color.argb(Math.round(135 * dropletAlpha), 255, 255, 255));
+                    } else {
+                        // Subtle cool-tinted frosted liquid glass lens clearly visible over bright Light pill
+                        dropletFillPaint.setColor(Color.argb(Math.round(30 * dropletAlpha), 16, 24, 38));
+                        dropletRimPaint.setColor(Color.argb(Math.round(220 * dropletAlpha), 255, 255, 255));
+                    }
                     canvas.drawRoundRect(dropletRect, dropR, dropR, dropletFillPaint);
-
-                    int aRim = Math.round((isDark ? 96 : 190) * dropletAlpha);
                     dropletRimPaint.setShader(null);
-                    dropletRimPaint.setColor(Color.argb(aRim, 255, 255, 255));
                     canvas.drawRoundRect(dropletRect, dropR, dropR, dropletRimPaint);
                 }
 
@@ -10385,8 +10621,21 @@ public final class CouiBrowserUiEnhancer {
                     } else {
                         fluentId = isSel ? FluentIcons.TABS_FILLED : FluentIcons.TABS_REGULAR;
                     }
-                    FluentIcons.drawCentered(canvas, fluentId, icx, iconCy, iconSizePx, iconFillPaint);
-                    canvas.drawText(CENTER_LABELS[i], icx, textY, textPaint);
+                    float sc = itemScale[i];
+                    if (Math.abs(sc - 1f) > 0.002f) {
+                        int sSave = canvas.save();
+                        float pivotY = h * 0.50f;
+                        // Subtle upward tactile lift at bounce peak matching ColorOS 17 Gallery
+                        float liftY = -dpF(getContext(), 1.6f) * Math.max(0f, sc - 1f) * 8f;
+                        canvas.translate(icx, pivotY + liftY);
+                        canvas.scale(sc, sc);
+                        FluentIcons.drawCentered(canvas, fluentId, 0f, iconCy - pivotY, iconSizePx, iconFillPaint);
+                        canvas.drawText(CENTER_LABELS[i], 0f, textY - pivotY, textPaint);
+                        canvas.restoreToCount(sSave);
+                    } else {
+                        FluentIcons.drawCentered(canvas, fluentId, icx, iconCy, iconSizePx, iconFillPaint);
+                        canvas.drawText(CENTER_LABELS[i], icx, textY, textPaint);
+                    }
                 }
             }
 
@@ -10397,48 +10646,6 @@ public final class CouiBrowserUiEnhancer {
                 return Math.max(0, Math.min(CENTER_ITEM_COUNT - 1, idx));
             }
 
-            private void animateDropletRelease(final int targetIndex) {
-                if (dropletAnimator != null) {
-                    dropletAnimator.cancel();
-                }
-                final float startX = dropletCenterX < 0f ? itemCenterX(selectedCenterIndex) : dropletCenterX;
-                final float endX = itemCenterX(targetIndex);
-                final float dist = endX - startX;
-                final float startAlpha = dropletAlpha;
-                final float slotW = itemSlotWidth();
-                final float stretch = 0.20f * Math.min(1f, Math.abs(dist) / (slotW * 2.0f));
-                final OvershootInterpolator overshoot = new OvershootInterpolator(1.05f);
-
-                dropletAnimator = ValueAnimator.ofFloat(0f, 1f);
-                dropletAnimator.setDuration(300);
-                dropletAnimator.addUpdateListener(new ValueAnimator.AnimatorUpdateListener() {
-                    @Override
-                    public void onAnimationUpdate(ValueAnimator anim) {
-                        float t = (Float) anim.getAnimatedValue();
-                        float s = (float) Math.sin(Math.PI * Math.min(t * 1.15f, 1f));
-                        dropletScaleX = 1f + stretch * s;
-                        dropletScaleY = 1f - stretch * 0.45f * s;
-                        dropletCenterX = clampDropletCenterX(startX + dist * overshoot.getInterpolation(t), dropletScaleX);
-                        // Smoothly fade transient touch lens back to 0f so NO static circle remains at rest!
-                        dropletAlpha = startAlpha * Math.max(0f, 1f - t);
-                        spotlightAlpha = Math.max(0f, 1f - t);
-                        invalidate();
-                    }
-                });
-                dropletAnimator.addListener(new AnimatorListenerAdapter() {
-                    @Override
-                    public void onAnimationEnd(Animator animation) {
-                        dropletScaleX = 1f;
-                        dropletScaleY = 1f;
-                        dropletCenterX = endX;
-                        dropletAlpha = 0f;
-                        spotlightAlpha = 0f;
-                        invalidate();
-                    }
-                });
-                dropletAnimator.start();
-            }
-
             @Override
             public boolean onTouchEvent(MotionEvent event) {
                 touchX = event.getX();
@@ -10447,44 +10654,75 @@ public final class CouiBrowserUiEnhancer {
                     case MotionEvent.ACTION_DOWN:
                         downX = event.getX();
                         dragging = false;
-                        if (dropletAnimator != null) dropletAnimator.cancel();
+                        downPrevIndex = selectedCenterIndex;
+                        if (dropletCenterX < 0f) {
+                            dropletCenterX = itemCenterX(downPrevIndex);
+                        }
                         spotlightAlpha = 1f;
-                        dropletAlpha = 1f;
+                        dropletAlpha = Math.max(dropletAlpha, 0.92f);
+                        dropletTargetAlpha = 0.92f;
+                        // Subtle responsive pill compression on touch down (ColorOS 17 Gallery feel)
+                        animate().scaleX(0.985f).scaleY(0.972f).setDuration(110).start();
                         int hit = indexAtX(event.getX());
-                        dropletCenterX = itemCenterX(hit);
+                        // CRITICAL: Do NOT teleport dropletCenterX! Launch smooth spring from prev -> hit!
+                        dropletTargetX = itemCenterX(hit);
                         if (hit != selectedCenterIndex) {
                             selectedCenterIndex = hit;
+                            itemScale[hit] = 0.80f;
+                            itemScaleVel[hit] = 5.2f;
                             performCouiHaptic(this);
+                        } else {
+                            itemScale[hit] = 0.88f;
+                            itemScaleVel[hit] = 0f;
                         }
+                        ensurePillSpringRunning();
                         invalidate();
                         return true;
                     case MotionEvent.ACTION_MOVE:
                         if (!dragging && Math.abs(event.getX() - downX) > touchSlop) {
                             dragging = true;
-                            dropletScaleX = 1.06f;
-                            dropletScaleY = 1.05f;
+                            dropletScaleX = 1.08f;
+                            dropletScaleY = 1.02f;
                         }
                         if (dragging) {
                             dropletAlpha = 1f;
+                            dropletTargetAlpha = 1f;
                             dropletCenterX = clampDropletCenterX(event.getX(), dropletScaleX);
+                            dropletTargetX = dropletCenterX;
                             int hover = indexAtX(event.getX());
                             if (hover != selectedCenterIndex) {
                                 selectedCenterIndex = hover;
+                                itemScale[hover] = 0.86f;
+                                itemScaleVel[hover] = 4.2f;
                                 performCouiHaptic(this);
+                                ensurePillSpringRunning();
                             }
                             invalidate();
                         }
                         return true;
-                    case MotionEvent.ACTION_UP:
+                    case MotionEvent.ACTION_UP: {
                         int finalIdx = indexAtX(event.getX());
+                        boolean changed = (finalIdx != selectedCenterIndex);
                         selectedCenterIndex = finalIdx;
                         dragging = false;
-                        animateDropletRelease(finalIdx);
+                        animate().scaleX(1f).scaleY(1f).setDuration(240)
+                                .setInterpolator(new OvershootInterpolator(1.25f)).start();
+                        dropletTargetX = itemCenterX(finalIdx);
+                        dropletTargetAlpha = 0.92f;
+                        if (changed || itemScale[finalIdx] < 0.96f) {
+                            itemScale[finalIdx] = Math.min(itemScale[finalIdx], 0.87f);
+                            itemScaleVel[finalIdx] = 4.6f;
+                        }
+                        ensurePillSpringRunning();
                         dispatchNavAction(finalIdx + 1);
                         return true;
+                    }
                     case MotionEvent.ACTION_CANCEL:
                         dragging = false;
-                        animateDropletRelease(selectedCenterIndex);
+                        animate().scaleX(1f).scaleY(1f).setDuration(200).start();
+                        dropletTargetX = itemCenterX(selectedCenterIndex);
+                        dropletTargetAlpha = 0f;
+                        ensurePillSpringRunning();
                         return true;
                 }
                 return super.onTouchEvent(event);
