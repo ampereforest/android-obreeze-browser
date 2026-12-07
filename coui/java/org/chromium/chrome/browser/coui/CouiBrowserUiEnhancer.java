@@ -829,6 +829,125 @@ public final class CouiBrowserUiEnhancer {
         } catch (Throwable ignored) {}
     }
 
+    // =========================================================================
+    // Sprint 4 (Fixes B & C): Pixel-locked NTP Hub thumbnail & ShrinkExpand hooks
+    // =========================================================================
+
+    private static Field sRigFieldB;
+    private static Field sMjgFieldD;
+    private static Field sWhaFieldS;
+    private static Method sTabModelGetTabById;
+    private static Method sTabIsNativePage;
+    private static Method sTabGetUrl;
+    private static Field sGurlFieldA;
+    private static boolean sHubTabReflectInit = false;
+
+    private static boolean isTabIdWallpaperedNtp(Context ctx, Object paneCoord, int tabId, boolean isShrink) {
+        if (ctx == null || !ObreezeCustomizeEngine.isWallpaperActive(ctx)) return false;
+        if (paneCoord != null && tabId >= 0) {
+            try {
+                if (!sHubTabReflectInit) {
+                    sHubTabReflectInit = true;
+                    sRigFieldB = paneCoord.getClass().getDeclaredField("B");
+                    sRigFieldB.setAccessible(true);
+                }
+                Object mjg = (sRigFieldB != null) ? sRigFieldB.get(paneCoord) : null;
+                if (mjg != null) {
+                    if (sMjgFieldD == null) {
+                        sMjgFieldD = mjg.getClass().getDeclaredField("D");
+                        sMjgFieldD.setAccessible(true);
+                    }
+                    Object wha = sMjgFieldD.get(mjg);
+                    if (wha != null) {
+                        if (sWhaFieldS == null) {
+                            sWhaFieldS = wha.getClass().getDeclaredField("s");
+                            sWhaFieldS.setAccessible(true);
+                        }
+                        Object tabModel = sWhaFieldS.get(wha);
+                        if (tabModel != null) {
+                            if (sTabModelGetTabById == null) {
+                                sTabModelGetTabById = tabModel.getClass().getMethod("getTabById", int.class);
+                            }
+                            Object tab = sTabModelGetTabById.invoke(tabModel, tabId);
+                            if (tab != null) {
+                                if (sTabIsNativePage == null) {
+                                    sTabIsNativePage = tab.getClass().getMethod("isNativePage");
+                                }
+                                Object nat = sTabIsNativePage.invoke(tab);
+                                if (Boolean.TRUE.equals(nat)) {
+                                    if (sTabGetUrl == null) {
+                                        sTabGetUrl = tab.getClass().getMethod("getUrl");
+                                    }
+                                    Object gurl = sTabGetUrl.invoke(tab);
+                                    if (gurl != null) {
+                                        if (sGurlFieldA == null) {
+                                            sGurlFieldA = gurl.getClass().getDeclaredField("a");
+                                            sGurlFieldA.setAccessible(true);
+                                        }
+                                        Object specObj = sGurlFieldA.get(gurl);
+                                        String spec = (specObj instanceof String) ? (String) specObj : "";
+                                        if (spec.isEmpty() || spec.contains("newtab")) {
+                                            return true;
+                                        }
+                                    } else {
+                                        return true;
+                                    }
+                                }
+                                return false;
+                            }
+                        }
+                    }
+                }
+            } catch (Throwable t) {
+                Log.w(TAG, "isTabIdWallpaperedNtp reflect fallback", t);
+            }
+        }
+        if (isShrink) {
+            CouiLiquidGlassNavBar nav = resolveActiveNavBar(null);
+            return nav != null && nav.isInNtp();
+        }
+        return false;
+    }
+
+    /**
+     * Smali hook (TabContentManager.smali):
+     * When capturing a wallpapered NTP's thumbnail, zero out Chromium's topControlsHeight crop so
+     * the captured bitmap covers exact [0, 0, width, height] matching our full-bleed y=0 NTP layout.
+     */
+    public static float adjustNativeThumbnailTopCrop(Object nativePage, View view, float origTopCrop) {
+        try {
+            if (view != null && ObreezeCustomizeEngine.isWallpaperActive(view.getContext())) {
+                if (view.findViewWithTag(ObreezeCustomizeEngine.NTP_WALLPAPER_TAG) != null
+                        || view.findViewById(ID_NTP_CONTENT) != null) {
+                    return 0f;
+                }
+            }
+        } catch (Throwable ignored) {}
+        return origTopCrop;
+    }
+
+    /**
+     * Smali hook (rhg.smali / TabSwitcherPaneBase ShrinkExpandAnimationData):
+     * 1. Fix B: For wallpapered NTP tabs, aligns fullscreenRect.top = 0 so ShrinkExpandImageView (Ljfe)
+     *    covers exact [0, 0, w, h] with ZERO #F0F1F3 top strip, ZERO vertical shift, ZERO crop/zoom!
+     * 2. Fix C: Fires frame-0 nav pill spring slide & '+' <-> '<-' morph on Hub enter/exit start!
+     */
+    public static void adjustHubFullscreenRect(
+            Context ctx, Object paneCoord, int tabId, boolean isShrink, Rect fullscreenRect) {
+        try {
+            boolean isWpNtp = isTabIdWallpaperedNtp(ctx, paneCoord, tabId, isShrink);
+            if (isWpNtp && fullscreenRect != null && fullscreenRect.top > 0) {
+                fullscreenRect.top = 0;
+            }
+            CouiLiquidGlassNavBar nav = resolveActiveNavBar(null);
+            if (nav != null) {
+                nav.onHubTransitionStarting(isShrink, isWpNtp);
+            }
+        } catch (Throwable t) {
+            Log.w(TAG, "adjustHubFullscreenRect err", t);
+        }
+    }
+
     /**
      * Round 12 + Round 13: Ensures Tab Switcher container (ID_TAB_SWITCHER_HOLDER) clears the status bar
      * by 1.30x AND restyles the entire Tab Switcher (Hub toolbar, '+' button, '[count | grid]' switcher,
@@ -3022,11 +3141,18 @@ public final class CouiBrowserUiEnhancer {
             hideTopToolbarButtons(w != null ? w.getDecorView() : content);
 
             View existing = content.findViewWithTag(NAV_TAG);
+            final boolean customizeOpen = ObreezeCustomizeEngine.isOverlayOpen(activity);
             final CouiLiquidGlassNavBar navBar;
             if (existing instanceof CouiLiquidGlassNavBar) {
                 navBar = (CouiLiquidGlassNavBar) existing;
                 navBar.updateTheme();
-                existing.bringToFront();
+                if (customizeOpen) {
+                    navBar.setCustomizeOverlayHidden(true);
+                    ObreezeCustomizeEngine.bringOverlayToFrontIfOpen(activity);
+                } else {
+                    navBar.setCustomizeOverlayHidden(false);
+                    existing.bringToFront();
+                }
             } else {
                 navBar = new CouiLiquidGlassNavBar(activity);
                 navBar.setTag(NAV_TAG);
@@ -3036,7 +3162,12 @@ public final class CouiBrowserUiEnhancer {
                         Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL
                 );
                 content.addView(navBar, lp);
-                navBar.bringToFront();
+                if (customizeOpen) {
+                    navBar.setCustomizeOverlayHidden(true);
+                    ObreezeCustomizeEngine.bringOverlayToFrontIfOpen(activity);
+                } else {
+                    navBar.bringToFront();
+                }
             }
             sActiveNavBar = new java.lang.ref.WeakReference<>(navBar);
             installScrollTouchObserver(activity, navBar);
@@ -3092,7 +3223,15 @@ public final class CouiBrowserUiEnhancer {
         @Override public boolean onMenuItemSelected(int f, MenuItem item) { return base.onMenuItemSelected(f, item); }
         @Override public void onWindowAttributesChanged(WindowManager.LayoutParams a) { base.onWindowAttributesChanged(a); }
         @Override public void onContentChanged() { base.onContentChanged(); }
-        @Override public void onWindowFocusChanged(boolean hasFocus) { base.onWindowFocusChanged(hasFocus); }
+        @Override
+        public void onWindowFocusChanged(boolean hasFocus) {
+            base.onWindowFocusChanged(hasFocus);
+            if (hasFocus && navBar != null) {
+                try {
+                    navBar.syncCustomizeOverlayGuard();
+                } catch (Throwable ignored) {}
+            }
+        }
         @Override public void onAttachedToWindow() { base.onAttachedToWindow(); }
         @Override public void onDetachedFromWindow() { base.onDetachedFromWindow(); }
         @Override public void onPanelClosed(int f, Menu m) { base.onPanelClosed(f, m); }
@@ -8262,6 +8401,7 @@ public final class CouiBrowserUiEnhancer {
         private boolean isDark;
         private boolean hiddenByIme = false;
         private boolean hiddenByFullscreen = false;
+        private boolean hiddenByCustomize = false;
         private int currentBottomPadPx;
 
         private View cachedControlContainer;
@@ -8360,6 +8500,10 @@ public final class CouiBrowserUiEnhancer {
 
         boolean isInTabSwitcher() {
             return inTabSwitcher;
+        }
+
+        boolean isInNtp() {
+            return inNtp;
         }
 
         /** Finds the full-screen NTP native page container (sibling of navBar, never ancestor). */
@@ -8499,6 +8643,43 @@ public final class CouiBrowserUiEnhancer {
             return h;
         }
 
+        private void updateNavRootVisibility() {
+            boolean hide = hiddenByFullscreen || hiddenByCustomize;
+            int wantVis = hide ? View.GONE : View.VISIBLE;
+            if (getVisibility() != wantVis) {
+                setVisibility(wantVis);
+            }
+        }
+
+        void setCustomizeOverlayHidden(boolean hide) {
+            if (this.hiddenByCustomize == hide) {
+                if (hide) updateNavRootVisibility();
+                return;
+            }
+            this.hiddenByCustomize = hide;
+            if (hide) {
+                if (flyoutOverlay != null && flyoutOverlay.isOpen()) {
+                    flyoutOverlay.dismiss();
+                }
+                if (extensionQuickOverlay != null && extensionQuickOverlay.isOpen()) {
+                    extensionQuickOverlay.dismiss();
+                }
+                if (tabContextFlyoutOverlay != null && tabContextFlyoutOverlay.isOpen()) {
+                    tabContextFlyoutOverlay.dismiss();
+                }
+                blurController.setBlurSuppressed(true);
+            }
+            updateNavRootVisibility();
+        }
+
+        void syncCustomizeOverlayGuard() {
+            boolean open = ObreezeCustomizeEngine.isOverlayOpen(activity);
+            setCustomizeOverlayHidden(open);
+            if (open) {
+                ObreezeCustomizeEngine.bringOverlayToFrontIfOpen(activity);
+            }
+        }
+
         private void setFullscreenHidden(boolean hide) {
             if (this.hiddenByFullscreen == hide) return;
             this.hiddenByFullscreen = hide;
@@ -8512,10 +8693,8 @@ public final class CouiBrowserUiEnhancer {
                 if (tabContextFlyoutOverlay != null && tabContextFlyoutOverlay.isOpen()) {
                     tabContextFlyoutOverlay.dismiss();
                 }
-                setVisibility(View.GONE);
-            } else {
-                setVisibility(View.VISIBLE);
             }
+            updateNavRootVisibility();
         }
 
         @Override
@@ -9280,6 +9459,36 @@ public final class CouiBrowserUiEnhancer {
 
         private float lastHubToolbarAlpha = -1f;
         private boolean hubTransitionExpanding = false;
+        private boolean hubTransitionWallpaperedNtp = false;
+        private boolean optimisticLeavingHub = false;
+        private long optimisticLeavingHubMs = 0L;
+
+        /**
+         * Sprint 4 (Fixes B & C): Fires synchronously on literal frame 0 when Hub shrink/expand begins
+         * (from rhg.smali OR Home/Tabs/NewTab tap), eliminating the ~312ms delayed Tabs->Home pill
+         * slide and '+' -> '<-' morph lag!
+         */
+        void onHubTransitionStarting(boolean isShrink, boolean isWallpaperedNtp) {
+            hubTransitionWallpaperedNtp = isWallpaperedNtp;
+            if (!isShrink) {
+                // Tabs -> Home / Webpage: immediately morph '+' -> '<-' & slide Tabs -> Home on frame 0!
+                optimisticLeavingHub = true;
+                optimisticLeavingHubMs = SystemClock.uptimeMillis();
+                setLeftBackToAddTarget(false);
+                if (selectedCenterIndex == 2) {
+                    centerPillView.setSelectedIndexAnimated(1);
+                }
+            } else {
+                // Home / Webpage -> Tabs: immediately morph '<-' -> '+' & slide -> Tabs on frame 0!
+                optimisticLeavingHub = false;
+                setLeftBackToAddTarget(true);
+                if (selectedCenterIndex != 2) {
+                    centerPillView.setSelectedIndexAnimated(2);
+                }
+            }
+            leftCircleView.invalidate();
+            centerPillView.invalidate();
+        }
 
         private final ViewTreeObserver.OnPreDrawListener preDrawListener = new ViewTreeObserver.OnPreDrawListener() {
             @Override
@@ -9289,6 +9498,30 @@ public final class CouiBrowserUiEnhancer {
                     View decor = w.getDecorView();
                     long now = SystemClock.uptimeMillis();
                     boolean stateChanged = false;
+
+                    // Sprint 4 (Fix D): Detect live system Light <-> Dark theme toggle immediately
+                    boolean liveDark = isDarkMode(activity);
+                    if (liveDark != isDark) {
+                        updateTheme();
+                        stateChanged = true;
+                        viewBackdropValid = false;
+                        viewBackdropDirty = true;
+                        lastViewScrollHash = 0;
+                        styleNtpColors(activity, decor, isDark);
+                    }
+
+                    // Sprint 4 (Fix A): Hard guard so floating nav bar NEVER appears over Customize overlay
+                    boolean customizeOpenNow = ObreezeCustomizeEngine.isOverlayOpen(activity);
+                    if (customizeOpenNow != hiddenByCustomize) {
+                        setCustomizeOverlayHidden(customizeOpenNow);
+                        stateChanged = true;
+                    }
+                    if (customizeOpenNow) {
+                        ObreezeCustomizeEngine.bringOverlayToFrontIfOpen(activity);
+                        blurController.setBlurSuppressed(true);
+                        blurController.update();
+                        return true;
+                    }
 
                     if (cachedControlContainer == null || !cachedControlContainer.isAttachedToWindow()) {
                         cachedControlContainer = decor.findViewById(ID_CONTROL_CONTAINER);
@@ -9345,6 +9578,7 @@ public final class CouiBrowserUiEnhancer {
                             if (ljfe != null || toolbarFading) {
                                 float htAlpha = (hubToolbar != null && hubToolbar.getVisibility() == View.VISIBLE)
                                         ? hubToolbar.getAlpha() : 0f;
+                                boolean prevExpanding = hubTransitionExpanding;
                                 if (lastHubToolbarAlpha < 0f) {
                                     hubTransitionExpanding = (htAlpha > 0.5f);
                                 } else if (htAlpha < lastHubToolbarAlpha - 0.005f) {
@@ -9353,13 +9587,20 @@ public final class CouiBrowserUiEnhancer {
                                     hubTransitionExpanding = false;
                                 }
                                 lastHubToolbarAlpha = htAlpha;
+                                if (hubTransitionExpanding && !prevExpanding && !optimisticLeavingHub) {
+                                    onHubTransitionStarting(false, hubTransitionWallpaperedNtp);
+                                }
 
                                 float mainFade;
                                 float blurFade;
                                 if (hubTransitionExpanding) {
                                     float norm = Math.max(0f, Math.min(1f, (htAlpha - 0.12f) / 0.88f));
                                     blurFade = norm * norm;
-                                    if (ljfe != null && ljfe.getHeight() > 0) {
+                                    if (hubTransitionWallpaperedNtp && ljfe != null) {
+                                        // Fix B: Ljfe expands to exact [0, 0, w, h] matching full-bleed NTP 1:1;
+                                        // keep hubMain opaque behind Ljfe so zero double "Search" ever peeks through!
+                                        mainFade = 1f;
+                                    } else if (ljfe != null && ljfe.getHeight() > 0) {
                                         float curTop = ljfe.getTop() + ljfe.getTranslationY()
                                                 + ljfe.getPivotY() * (1f - ljfe.getScaleY());
                                         float topSpan = dpF(activity, 95f);
@@ -9377,6 +9618,11 @@ public final class CouiBrowserUiEnhancer {
                                     if (ljfe == null) {
                                         mainFade = 0f;
                                         blurFade = 0f;
+                                    } else if (hubTransitionWallpaperedNtp) {
+                                        // Fix B: Ljfe starts at exact [0, 0, w, h] covering live NTP 100%;
+                                        // make hubMain opaque immediately behind shrinking card -> ZERO double "Search"!
+                                        mainFade = 1f;
+                                        blurFade = Math.max(0f, Math.min(1f, htAlpha * 1.25f));
                                     } else {
                                         mainFade = Math.max(0f, Math.min(1f, 0.35f + htAlpha * 1.45f));
                                         blurFade = Math.max(0f, Math.min(1f, htAlpha * 1.25f));
@@ -9405,16 +9651,28 @@ public final class CouiBrowserUiEnhancer {
                     } else {
                         lastHubToolbarAlpha = -1f;
                     }
+                    if (optimisticLeavingHub && nowInTabSwitcher && (now - optimisticLeavingHubMs > 900L)) {
+                        // Safety rollback only if Hub exit was somehow cancelled and Hub remained open
+                        optimisticLeavingHub = false;
+                        setLeftBackToAddTarget(true);
+                        if (selectedCenterIndex != 2) {
+                            centerPillView.setSelectedIndexAnimated(2);
+                        }
+                    }
                     if (nowInTabSwitcher != inTabSwitcher) {
                         inTabSwitcher = nowInTabSwitcher;
                         stateChanged = true;
-                        setLeftBackToAddTarget(inTabSwitcher);
                         if (inTabSwitcher) {
+                            optimisticLeavingHub = false;
+                            setLeftBackToAddTarget(true);
                             centerPillView.setSelectedIndexAnimated(2); // Tabs active (120Hz spring bounce)
                             viewBackdropDirty = true;
                             lastViewScrollHash = 0;
                             styleTabSwitcherColors(activity, tabHolder, isDark);
                         } else {
+                            optimisticLeavingHub = false;
+                            hubTransitionWallpaperedNtp = false;
+                            setLeftBackToAddTarget(false);
                             viewBackdropValid = false;
                             viewBackdropDirty = true;
                             if (tabContextFlyoutOverlay != null && tabContextFlyoutOverlay.isOpen()) {
@@ -9878,6 +10136,7 @@ public final class CouiBrowserUiEnhancer {
 
         void openCustomizePage() {
             int sb = sTopInsetPx > 0 ? sTopInsetPx : systemStatusBarHeight(activity);
+            setCustomizeOverlayHidden(true);
             ObreezeCustomizeEngine.showCustomizeOverlay(activity, isDark, sb, currentBottomPadPx, new Runnable() {
                 @Override
                 public void run() {
@@ -9893,6 +10152,11 @@ public final class CouiBrowserUiEnhancer {
                     centerPillView.invalidate();
                     rightCircleView.invalidate();
                     if (flyoutOverlay != null) flyoutOverlay.invalidateCard();
+                }
+            }, new Runnable() {
+                @Override
+                public void run() {
+                    syncCustomizeOverlayGuard();
                 }
             });
         }
@@ -9914,6 +10178,7 @@ public final class CouiBrowserUiEnhancer {
                 switch (action) {
                     case ACTION_BACK:
                         if (inTabSwitcher) {
+                            onHubTransitionStarting(false, ObreezeCustomizeEngine.isWallpaperActive(activity));
                             boolean opened = dispatchChromiumMenuAction(activity, MENU_NEW_TAB);
                             if (!opened) {
                                 View tabHolder = decor.findViewById(ID_TAB_SWITCHER_HOLDER);
@@ -9935,12 +10200,18 @@ public final class CouiBrowserUiEnhancer {
                         }
                         break;
                     case ACTION_HOME:
+                        if (inTabSwitcher) {
+                            onHubTransitionStarting(false, ObreezeCustomizeEngine.isWallpaperActive(activity));
+                        }
                         View homeBtn = decor.findViewById(ID_HOME_BUTTON);
                         if (homeBtn != null) {
                             homeBtn.performClick();
                         }
                         break;
                     case ACTION_TABS:
+                        if (!inTabSwitcher) {
+                            onHubTransitionStarting(true, inNtp && ObreezeCustomizeEngine.isWallpaperActive(activity));
+                        }
                         View tabBtn = decor.findViewById(ID_TAB_SWITCHER_BUTTON);
                         if (tabBtn != null) {
                             tabBtn.performClick();
