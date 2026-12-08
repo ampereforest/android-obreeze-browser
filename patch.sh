@@ -183,8 +183,12 @@ if (content::WebContents::HasLiveWebContentsForBrowserContext(profile)) { return
 sed -i 's/|| mSupportedProfileType == SupportedProfileType.REGULAR) {/|| mSupportedProfileType == SupportedProfileType.REGULAR || mSupportedProfileType == SupportedProfileType.MIXED) {/' chrome/android/java/src/org/chromium/chrome/browser/ChromeTabbedActivity.java
 sed -i 's/|| mSupportedProfileType == SupportedProfileType.OFF_THE_RECORD) {/|| mSupportedProfileType == SupportedProfileType.OFF_THE_RECORD || mSupportedProfileType == SupportedProfileType.MIXED) {/' chrome/android/java/src/org/chromium/chrome/browser/ChromeTabbedActivity.java
 
-# ColorOS 17 (COUI 17) Liquid Glass Navigation Bar, Surfaces & Repository URL (https://github.com/ampereforest/android-obreeze-browser)
+# ColorOS 17 (COUI 17) Liquid Glass Navigation Bar, AGSL Refraction/Dispersion Shaders, Calm-Blue Wallpapers & Repo URL
 mkdir -p chrome/android/java/src/org/chromium/chrome/browser/coui
 cp $SCRIPT_DIR/coui/java/org/chromium/chrome/browser/coui/*.java chrome/android/java/src/org/chromium/chrome/browser/coui/
+if [ -d "$SCRIPT_DIR/res/assets" ]; then
+    mkdir -p chrome/android/java/assets
+    cp $SCRIPT_DIR/res/assets/obreeze_calm_blue_*.webp chrome/android/java/assets/
+fi
 
 export PATCHED=1

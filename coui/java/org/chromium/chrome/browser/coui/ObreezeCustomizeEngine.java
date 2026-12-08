@@ -75,8 +75,11 @@ public final class ObreezeCustomizeEngine {
     private static final String KEY_WP_MODE = "wp_mode";
     private static final String KEY_WP_BLUR = "wp_blur";
     private static final String KEY_BLUR_MIGRATED_V2 = "wp_blur_v2_default_100";
+    private static final String KEY_BLUR_MIGRATED_V3 = "wp_blur_v3_calm_blue_0";
     private static final String CUSTOM_WP_FILENAME = "obreeze_custom_wallpaper.jpg";
-    public static final int DEFAULT_BLUR_LEVEL = 100;
+    private static final String ASSET_CALM_BLUE_LIGHT = "obreeze_calm_blue_light.webp";
+    private static final String ASSET_CALM_BLUE_DARK = "obreeze_calm_blue_dark.webp";
+    public static final int DEFAULT_BLUR_LEVEL = 0;
 
     public static final String NTP_WALLPAPER_TAG = "coui_ntp_wallpaper_bg";
     public static final String CUSTOMIZE_OVERLAY_TAG = "coui_customize_overlay";
@@ -94,6 +97,10 @@ public final class ObreezeCustomizeEngine {
 
     private static Bitmap sCachedCustomBitmap = null;
     private static long sCachedCustomMtime = -1L;
+    private static Bitmap sSpecialLightBitmap = null;
+    private static Bitmap sSpecialDarkBitmap = null;
+    private static Bitmap sGlassBackdropBitmap = null;
+    private static String sGlassBackdropCacheKey = null;
     private static int sWallpaperVersion = 1;
     private static Bitmap sUnifiedNtpBitmap = null;
     private static String sUnifiedNtpCacheKey = null;
@@ -151,17 +158,18 @@ public final class ObreezeCustomizeEngine {
     public static int getSavedBlurLevel(Context ctx) {
         if (ctx == null) return DEFAULT_BLUR_LEVEL;
         SharedPreferences sp = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
-        if (!sp.getBoolean(KEY_BLUR_MIGRATED_V2, false)) {
+        if (!sp.getBoolean(KEY_BLUR_MIGRATED_V3, false)) {
             int curMode = sp.getInt(KEY_WP_MODE, MODE_OBREEZE_SPECIAL);
             int curBlur = sp.getInt(KEY_WP_BLUR, DEFAULT_BLUR_LEVEL);
-            if (!sp.contains(KEY_WP_BLUR) || (curMode == MODE_OBREEZE_SPECIAL && curBlur == 0)) {
+            if (!sp.contains(KEY_WP_BLUR) || (curMode == MODE_OBREEZE_SPECIAL && curBlur == 100)) {
                 sp.edit()
                         .putInt(KEY_WP_BLUR, DEFAULT_BLUR_LEVEL)
                         .putBoolean(KEY_BLUR_MIGRATED_V2, true)
+                        .putBoolean(KEY_BLUR_MIGRATED_V3, true)
                         .apply();
                 return DEFAULT_BLUR_LEVEL;
             }
-            sp.edit().putBoolean(KEY_BLUR_MIGRATED_V2, true).apply();
+            sp.edit().putBoolean(KEY_BLUR_MIGRATED_V3, true).apply();
         }
         return Math.max(0, Math.min(100, sp.getInt(KEY_WP_BLUR, DEFAULT_BLUR_LEVEL)));
     }
@@ -186,9 +194,113 @@ public final class ObreezeCustomizeEngine {
                 .putInt(KEY_WP_MODE, clampedMode)
                 .putInt(KEY_WP_BLUR, clampedBlur)
                 .putBoolean(KEY_BLUR_MIGRATED_V2, true)
+                .putBoolean(KEY_BLUR_MIGRATED_V3, true)
                 .apply();
         sUnifiedNtpCacheKey = null;
+        sGlassBackdropCacheKey = null;
         sWallpaperVersion++;
+    }
+
+    /**
+     * Loads the full native 1200x2670 lossless Calm-Blue Liquid Wallpaper asset (float64 + TPDF dithered,
+     * zero blockiness, zero color banding) once per theme and caches it statically.
+     */
+    public static Bitmap loadSpecialWallpaperBitmap(Context ctx, boolean isDark) {
+        if (ctx == null) return null;
+        Bitmap cached = isDark ? sSpecialDarkBitmap : sSpecialLightBitmap;
+        if (cached != null && !cached.isRecycled()) {
+            return cached;
+        }
+        String assetName = isDark ? ASSET_CALM_BLUE_DARK : ASSET_CALM_BLUE_LIGHT;
+        try (InputStream is = ctx.getAssets().open(assetName)) {
+            BitmapFactory.Options opts = new BitmapFactory.Options();
+            opts.inPreferredConfig = Bitmap.Config.ARGB_8888;
+            opts.inDither = false;
+            Bitmap bmp = BitmapFactory.decodeStream(is, null, opts);
+            if (bmp != null) {
+                if (isDark) sSpecialDarkBitmap = bmp;
+                else sSpecialLightBitmap = bmp;
+                Log.i(TAG, "Loaded native Calm-Blue wallpaper " + assetName + " (" + bmp.getWidth() + "x" + bmp.getHeight() + ")");
+                return bmp;
+            }
+        } catch (Throwable t) {
+            Log.w(TAG, "Failed loading Calm-Blue wallpaper asset " + assetName, t);
+        }
+        return null;
+    }
+
+    /**
+     * Returns a cached softly frosted (~10dp GPU blur) half-res copy of the active NTP wallpaper
+     * for zero-overhead AGSL Liquid Glass refraction inside NTP Search Pill & NTP Shortcut Circles.
+     */
+    public static Bitmap getActiveWallpaperForGlass(Context ctx, boolean isDark) {
+        if (ctx == null) return null;
+        int mode = getSavedWallpaperMode(ctx);
+        if (mode == MODE_DEFAULT) return null;
+        int blur = getSavedBlurLevel(ctx);
+        String key = mode + ":" + (isDark ? 1 : 0) + ":" + blur + ":" + sWallpaperVersion;
+        if (key.equals(sGlassBackdropCacheKey) && sGlassBackdropBitmap != null && !sGlassBackdropBitmap.isRecycled()) {
+            return sGlassBackdropBitmap;
+        }
+        Bitmap src = (mode == MODE_USER_CUSTOM)
+                ? loadSavedCustomBitmap(ctx)
+                : loadSpecialWallpaperBitmap(ctx, isDark);
+        if (src == null || src.isRecycled()) return null;
+        int bw = Math.max(120, Math.min(600, src.getWidth() / 2));
+        int bh = Math.max(120, Math.round(bw * ((float) src.getHeight() / Math.max(1, src.getWidth()))));
+        Bitmap frosted = null;
+        if (Build.VERSION.SDK_INT >= 31) {
+            ImageReader ir = null;
+            HardwareRenderer hr = null;
+            Image img = null;
+            try {
+                ir = ImageReader.newInstance(
+                        bw, bh, PixelFormat.RGBA_8888, 2,
+                        HardwareBuffer.USAGE_GPU_SAMPLED_IMAGE | HardwareBuffer.USAGE_GPU_COLOR_OUTPUT);
+                hr = new HardwareRenderer();
+                hr.setSurface(ir.getSurface());
+                RenderNode rn = new RenderNode("obreeze-glass-bg");
+                rn.setPosition(0, 0, bw, bh);
+                Canvas rec = rn.beginRecording(bw, bh);
+                try {
+                    Paint p = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
+                    rec.drawBitmap(src, null, new Rect(0, 0, bw, bh), p);
+                } finally {
+                    rn.endRecording();
+                }
+                float sigma = Math.max(8f, dpF(ctx, 10f + 0.14f * blur) * 0.5f);
+                rn.setRenderEffect(RenderEffect.createBlurEffect(sigma, sigma, Shader.TileMode.MIRROR));
+                hr.setContentRoot(rn);
+                hr.createRenderRequest().setWaitForPresent(true).syncAndDraw();
+                img = ir.acquireLatestImage();
+                if (img != null) {
+                    HardwareBuffer hb = img.getHardwareBuffer();
+                    if (hb != null) {
+                        try {
+                            Bitmap hw = Bitmap.wrapHardwareBuffer(hb, null);
+                            if (hw != null) {
+                                frosted = hw.copy(Bitmap.Config.ARGB_8888, false);
+                                hw.recycle();
+                            }
+                        } finally {
+                            hb.close();
+                        }
+                    }
+                }
+            } catch (Throwable t) {
+                Log.w(TAG, "getActiveWallpaperForGlass GPU fallback", t);
+            } finally {
+                if (img != null) try { img.close(); } catch (Throwable ignored) {}
+                if (hr != null) try { hr.destroy(); } catch (Throwable ignored) {}
+                if (ir != null) try { ir.close(); } catch (Throwable ignored) {}
+            }
+        }
+        if (frosted == null) {
+            frosted = Bitmap.createScaledBitmap(src, bw, bh, true);
+        }
+        sGlassBackdropBitmap = frosted;
+        sGlassBackdropCacheKey = key;
+        return frosted;
     }
 
     public static Bitmap loadSavedCustomBitmap(Context ctx) {
@@ -572,9 +684,18 @@ public final class ObreezeCustomizeEngine {
             if (key.equals(sUnifiedNtpCacheKey) && sUnifiedNtpBitmap != null && !sUnifiedNtpBitmap.isRecycled()) {
                 return sUnifiedNtpBitmap;
             }
-            // Half-resolution (e.g., 600x1335 on 1200x2670) renders crisp GPU AGSL + Mirror Blur in ~2ms
-            // once per theme/wallpaper change, using ~3MB RAM and 0.00% idle CPU.
-            float scale = 0.5f;
+            // When blurLevel == 0 and MODE_OBREEZE_SPECIAL, return the full native 1200x2670 lossless
+            // Calm-Blue Liquid Wallpaper directly with ZERO downscaling, ZERO banding, and ZERO offscreen pass!
+            if (mode == MODE_OBREEZE_SPECIAL && blurLevel <= 0) {
+                Bitmap nativeWp = loadSpecialWallpaperBitmap(getContext(), isDark);
+                if (nativeWp != null && !nativeWp.isRecycled()) {
+                    sUnifiedNtpBitmap = nativeWp;
+                    sUnifiedNtpCacheKey = key;
+                    return nativeWp;
+                }
+            }
+            // Full native resolution GPU RenderEffect blur (zero half-res blockiness!)
+            float scale = (blurLevel <= 25) ? 1.0f : 0.75f;
             int rw = Math.max(64, Math.round(w * scale));
             int rh = Math.max(64, Math.round(h * scale));
             Bitmap rendered = renderGpuOffscreen(rw, rh, scale);
@@ -725,7 +846,12 @@ public final class ObreezeCustomizeEngine {
                 }
                 return;
             }
-            // MODE_OBREEZE_SPECIAL
+            // MODE_OBREEZE_SPECIAL: Prefer native 1200x2670 float64 lossless Calm-Blue Liquid Wallpaper!
+            Bitmap specialBmp = loadSpecialWallpaperBitmap(getContext(), isDark);
+            if (specialBmp != null && !specialBmp.isRecycled()) {
+                drawCenterCropBitmap(canvas, specialBmp, w, h);
+                return;
+            }
             if (allowAgsl && Build.VERSION.SDK_INT >= 33 && !agslFailed) {
                 try {
                     if (agslShader == null) {
@@ -764,8 +890,7 @@ public final class ObreezeCustomizeEngine {
             if (useUnifiedCachedBitmap) {
                 Bitmap unified = ensureUnifiedNtpBitmap(w, h);
                 if (unified != null && !unified.isRecycled()) {
-                    dstRect.set(0, 0, w, h);
-                    canvas.drawBitmap(unified, null, dstRect, bmpPaint);
+                    drawCenterCropBitmap(canvas, unified, w, h);
                     return;
                 }
             }
@@ -1787,9 +1912,11 @@ public final class ObreezeCustomizeEngine {
 
             float inset = dpF(getContext(), 0.8f);
             rf.inset(inset, inset);
-            borderP.setStrokeWidth(dpF(getContext(), 1.15f));
-            borderP.setShader(rimGrad);
-            canvas.drawRoundRect(rf, r - inset, r - inset, borderP);
+            if (!CouiLiquidGlassShader.drawSpecularGlassRim(canvas, rf, r - inset, isDark, dpF(getContext(), 1.3f))) {
+                borderP.setStrokeWidth(dpF(getContext(), 1.15f));
+                borderP.setShader(rimGrad);
+                canvas.drawRoundRect(rf, r - inset, r - inset, borderP);
+            }
 
             float midX = w * 0.5f;
             float cy = h * 0.5f;
