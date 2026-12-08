@@ -844,6 +844,155 @@ public final class CouiBrowserUiEnhancer {
     private static Field sGurlFieldA;
     private static boolean sHubTabReflectInit = false;
 
+    // v9.6 Section 3: TabContentManager thumbnail sync for live blur/wallpaper/theme updates
+    private static WeakReference<Object> sTabContentManagerRef;
+    private static final WeakHashMap<Object, Integer> sCapturedNtpSigMap = new WeakHashMap<>();
+    private static volatile boolean sNtpDarkForThumb = false;
+    private static volatile boolean sNtpThumbNeedsRefresh = false;
+
+    /**
+     * Smali hook (TabContentManager.<init>):
+     * Stashes a WeakReference to Chromium's TabContentManager so OBreeze Customize can evict and
+     * immediately re-capture the active NTP thumbnail on Confirm (zero stale blur in Tab Switcher).
+     */
+    public static void onTabContentManagerCreated(Object tcm) {
+        if (tcm != null) {
+            sTabContentManagerRef = new WeakReference<>(tcm);
+        }
+    }
+
+    /**
+     * Smali hook (TabContentManager.b / cacheTabThumbnailWithCallback):
+     * Overrides NewTabPage.shouldCaptureThumbnail() (Lxy7;->d()Z) when OBreeze wallpaper/blur/theme
+     * version changed since the last capture for this NativePage instance.
+     */
+    public static boolean shouldForceNativeThumbnailCapture(Object nativePage, boolean origShouldCapture) {
+        try {
+            int sig = (ObreezeCustomizeEngine.getWallpaperVersion() << 1) | (sNtpDarkForThumb ? 1 : 0);
+            synchronized (sCapturedNtpSigMap) {
+                Integer prev = (nativePage != null) ? sCapturedNtpSigMap.get(nativePage) : null;
+                if (origShouldCapture || sNtpThumbNeedsRefresh || prev == null || prev.intValue() != sig) {
+                    if (nativePage != null) {
+                        sCapturedNtpSigMap.put(nativePage, sig);
+                    }
+                    return true;
+                }
+            }
+        } catch (Throwable ignored) {}
+        return origShouldCapture;
+    }
+
+    private static boolean isTabObjNtp(Object tab) {
+        if (tab == null) return false;
+        try {
+            if (sTabIsNativePage == null) {
+                sTabIsNativePage = tab.getClass().getMethod("isNativePage");
+            }
+            if (!Boolean.TRUE.equals(sTabIsNativePage.invoke(tab))) {
+                return false;
+            }
+            if (sTabGetUrl == null) {
+                sTabGetUrl = tab.getClass().getMethod("getUrl");
+            }
+            Object gurl = sTabGetUrl.invoke(tab);
+            if (gurl == null) return true;
+            if (sGurlFieldA == null) {
+                sGurlFieldA = gurl.getClass().getDeclaredField("a");
+                sGurlFieldA.setAccessible(true);
+            }
+            Object specObj = sGurlFieldA.get(gurl);
+            String spec = (specObj instanceof String) ? (String) specObj : "";
+            return spec.isEmpty() || spec.contains("newtab");
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
+    /**
+     * Evicts stale ETC1/JPEG thumbnails for all open NTP tabs and immediately re-captures the
+     * currently active visible NTP tab with the freshly applied wallpaper/blur level.
+     */
+    static void invalidateAndRecaptureNtpThumbnails(Activity activity) {
+        if (activity == null) return;
+        sNtpDarkForThumb = isDarkMode(activity);
+        synchronized (sCapturedNtpSigMap) {
+            sCapturedNtpSigMap.clear();
+        }
+        sNtpThumbNeedsRefresh = true;
+        Object tcm = (sTabContentManagerRef != null) ? sTabContentManagerRef.get() : null;
+        if (tcm == null) return;
+        try {
+            Class<?> tcmCls = tcm.getClass();
+            Field fi = tcmCls.getDeclaredField("i");
+            fi.setAccessible(true);
+            Object plg = fi.get(tcm);
+            if (plg == null) return;
+
+            int winIdx = 0;
+            try {
+                Method mg = plg.getClass().getDeclaredMethod("g", Activity.class);
+                mg.setAccessible(true);
+                Object idxObj = mg.invoke(plg, activity);
+                if (idxObj instanceof Integer && ((Integer) idxObj).intValue() >= 0) {
+                    winIdx = ((Integer) idxObj).intValue();
+                }
+            } catch (Throwable ignored) {}
+
+            Method mj = plg.getClass().getDeclaredMethod("j", int.class);
+            mj.setAccessible(true);
+            Object selector = mj.invoke(plg, winIdx);
+            if (selector == null) return;
+
+            Class<?> tabIface = Class.forName("org.chromium.chrome.browser.tab.Tab");
+            Method mEvict = tcmCls.getMethod("g", int.class, boolean.class);
+            Method mCapture = tcmCls.getMethod("a", tabIface);
+            Method mNotify = tcmCls.getMethod("notifyListenersOfThumbnailChange", int.class);
+            Method mGetId = tabIface.getMethod("getId");
+
+            // 1. Evict stale ETC1/JPEG thumbnails for every open NTP tab across normal + incognito models
+            int evicted = 0;
+            try {
+                Method mk = selector.getClass().getMethod("k", boolean.class);
+                for (int m = 0; m < 2; m++) {
+                    Object model = mk.invoke(selector, m == 1);
+                    if (model == null) continue;
+                    Method mCount = model.getClass().getMethod("getCount");
+                    Method mTabAt = model.getClass().getMethod("getTabAt", int.class);
+                    int cnt = ((Integer) mCount.invoke(model)).intValue();
+                    for (int i = 0; i < cnt; i++) {
+                        Object t = mTabAt.invoke(model, i);
+                        if (isTabObjNtp(t)) {
+                            int tid = ((Integer) mGetId.invoke(t)).intValue();
+                            mEvict.invoke(tcm, tid, Boolean.TRUE);
+                            mNotify.invoke(tcm, tid);
+                            evicted++;
+                        }
+                    }
+                }
+            } catch (Throwable t) {
+                Log.w(TAG, "NTP batch evict fallback", t);
+            }
+
+            // 2. Immediately capture fresh bitmap for the currently active visible NTP tab
+            Method mi = selector.getClass().getMethod("i");
+            Object activeTab = mi.invoke(selector);
+            boolean recaptured = false;
+            if (activeTab != null && isTabObjNtp(activeTab)) {
+                int tid = ((Integer) mGetId.invoke(activeTab)).intValue();
+                mEvict.invoke(tcm, tid, Boolean.TRUE);
+                mCapture.invoke(tcm, activeTab);
+                mNotify.invoke(tcm, tid);
+                sNtpThumbNeedsRefresh = false;
+                recaptured = true;
+            }
+            Log.i(TAG, "Synced NTP thumbnails ver=" + ObreezeCustomizeEngine.getWallpaperVersion()
+                    + " blur=" + ObreezeCustomizeEngine.getSavedBlurLevel(activity)
+                    + " evicted=" + evicted + " recaptured=" + recaptured);
+        } catch (Throwable t) {
+            Log.w(TAG, "invalidateAndRecaptureNtpThumbnails err", t);
+        }
+    }
+
     private static boolean isTabIdWallpaperedNtp(Context ctx, Object paneCoord, int tabId, boolean isShrink) {
         if (ctx == null || !ObreezeCustomizeEngine.isWallpaperActive(ctx)) return false;
         if (paneCoord != null && tabId >= 0) {
@@ -9492,6 +9641,98 @@ public final class CouiBrowserUiEnhancer {
         private boolean optimisticLeavingHub = false;
         private long optimisticLeavingHubMs = 0L;
 
+        // v9.6 Section 3 (Bug 2): Full-bleed live NTP bridge covering Chromium's 35ms StaticTabSceneLayer
+        // white-top-bar / +260px shift gap between NewTabPage.hide() and ShrinkExpandImageView visibility.
+        private static final String NTP_SHRINK_BRIDGE_TAG = "obreeze_ntp_shrink_bridge";
+        private ImageView ntpShrinkBridgeView = null;
+        private Bitmap ntpShrinkBridgeBmp = null;
+        private long ntpShrinkBridgeInstalledMs = 0L;
+        private final Runnable removeBridgeFailsafe = new Runnable() {
+            @Override
+            public void run() {
+                removeNtpShrinkBridge();
+            }
+        };
+
+        private void installNtpShrinkBridge(View decor) {
+            removeNtpShrinkBridge();
+            if (!(decor instanceof ViewGroup)) return;
+            try {
+                View wpView = decor.findViewWithTag(ObreezeCustomizeEngine.NTP_WALLPAPER_TAG);
+                View ntpHost = (wpView != null && wpView.getParent() instanceof View)
+                        ? (View) wpView.getParent()
+                        : findActiveNtpContainer(decor);
+                if (ntpHost == null || ntpHost.getWidth() <= 0 || ntpHost.getHeight() <= 0) return;
+
+                ViewGroup decorGroup = (ViewGroup) decor;
+                int w = ntpHost.getWidth();
+                int h = ntpHost.getHeight();
+                Bitmap snap = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
+                Canvas c = new Canvas(snap);
+                ntpHost.draw(c);
+
+                // Attach directly to CouiLiquidGlassNavBar's parent (android.R.id.content) right BELOW
+                // CouiLiquidGlassNavBar so it sits above CompositorView / StaticTabSceneLayer / Hub gap
+                // at exact y=0 while keeping the floating bottom nav bar 100% visible on every frame!
+                ViewGroup bridgeParent = (getParent() instanceof ViewGroup)
+                        ? (ViewGroup) getParent()
+                        : (ViewGroup) decor;
+                int[] hostLoc = new int[2];
+                int[] parentLoc = new int[2];
+                ntpHost.getLocationInWindow(hostLoc);
+                bridgeParent.getLocationInWindow(parentLoc);
+
+                ImageView bridge = new ImageView(activity);
+                bridge.setTag(NTP_SHRINK_BRIDGE_TAG);
+                bridge.setScaleType(ImageView.ScaleType.FIT_XY);
+                bridge.setImageBitmap(snap);
+                bridge.setClickable(false);
+                bridge.setFocusable(false);
+                bridge.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+
+                FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(w, h);
+                lp.leftMargin = hostLoc[0] - parentLoc[0];
+                lp.topMargin = hostLoc[1] - parentLoc[1];
+                int navIdx = bridgeParent.indexOfChild(this);
+                int insertIdx = (navIdx >= 0) ? navIdx : bridgeParent.getChildCount();
+                bridgeParent.addView(bridge, insertIdx, lp);
+
+                ntpShrinkBridgeView = bridge;
+                ntpShrinkBridgeBmp = snap;
+                ntpShrinkBridgeInstalledMs = SystemClock.uptimeMillis();
+                removeCallbacks(removeBridgeFailsafe);
+                postDelayed(removeBridgeFailsafe, 450L);
+                Log.i(TAG, "Installed NTP shrink bridge " + w + "x" + h + " at (" + lp.leftMargin + "," + lp.topMargin + ") idx=" + insertIdx + "/" + navIdx);
+            } catch (Throwable t) {
+                Log.w(TAG, "installNtpShrinkBridge err", t);
+                removeNtpShrinkBridge();
+            }
+        }
+
+        private void removeNtpShrinkBridge() {
+            removeCallbacks(removeBridgeFailsafe);
+            if (ntpShrinkBridgeView != null) {
+                try {
+                    ntpShrinkBridgeView.setVisibility(View.GONE);
+                    ntpShrinkBridgeView.setImageDrawable(null);
+                    ViewParent p = ntpShrinkBridgeView.getParent();
+                    if (p instanceof ViewGroup) {
+                        ((ViewGroup) p).removeView(ntpShrinkBridgeView);
+                    }
+                } catch (Throwable ignored) {}
+                ntpShrinkBridgeView = null;
+            }
+            if (ntpShrinkBridgeBmp != null) {
+                try {
+                    if (!ntpShrinkBridgeBmp.isRecycled()) {
+                        ntpShrinkBridgeBmp.recycle();
+                    }
+                } catch (Throwable ignored) {}
+                ntpShrinkBridgeBmp = null;
+            }
+            ntpShrinkBridgeInstalledMs = 0L;
+        }
+
         /**
          * Sprint 4 (Fixes B & C): Fires synchronously on literal frame 0 when Hub shrink/expand begins
          * (from rhg.smali OR Home/Tabs/NewTab tap), eliminating the ~312ms delayed Tabs->Home pill
@@ -9530,6 +9771,7 @@ public final class CouiBrowserUiEnhancer {
 
                     // Sprint 4 (Fix D): Detect live system Light <-> Dark theme toggle immediately
                     boolean liveDark = isDarkMode(activity);
+                    sNtpDarkForThumb = liveDark;
                     if (liveDark != isDark) {
                         updateTheme();
                         stateChanged = true;
@@ -9537,6 +9779,12 @@ public final class CouiBrowserUiEnhancer {
                         viewBackdropDirty = true;
                         lastViewScrollHash = 0;
                         styleNtpColors(activity, decor, isDark);
+                        decor.post(new Runnable() {
+                            @Override
+                            public void run() {
+                                invalidateAndRecaptureNtpThumbnails(activity);
+                            }
+                        });
                     }
 
                     // Sprint 4 (Fix A): Hard guard so floating nav bar NEVER appears over Customize overlay
@@ -9663,6 +9911,17 @@ public final class CouiBrowserUiEnhancer {
                                 if (bv != null && Math.abs(bv.getAlpha() - blurFade) > 0.005f) {
                                     bv.setAlpha(blurFade);
                                 }
+                                if (ntpShrinkBridgeView != null) {
+                                    boolean ljfeReady = (ljfe instanceof ImageView)
+                                            && ljfe.getWidth() > 0 && ljfe.getHeight() > 0
+                                            && ((ImageView) ljfe).getDrawable() != null;
+                                    if (ljfeReady || (now - ntpShrinkBridgeInstalledMs > 450L)) {
+                                        Log.i(TAG, "Removing NTP shrink bridge dt=" + (now - ntpShrinkBridgeInstalledMs)
+                                                + "ms ljfeReady=" + ljfeReady
+                                                + (ljfe != null ? (" ljfeTop=" + ljfe.getTop() + " ty=" + ljfe.getTranslationY() + " sx=" + ljfe.getScaleX()) : ""));
+                                        removeNtpShrinkBridge();
+                                    }
+                                }
                                 boolean ntpWpNow = styleNtpColors(activity, decor, isDark);
                                 if (cachedControlContainer != null) {
                                     boolean urlFocNow = (cachedUrlBar != null && cachedUrlBar.hasFocus());
@@ -9675,10 +9934,18 @@ public final class CouiBrowserUiEnhancer {
                                 lastHubToolbarAlpha = -1f;
                                 if (hubMain.getAlpha() != 1f) hubMain.setAlpha(1f);
                                 if (bv != null && bv.getAlpha() != 1f) bv.setAlpha(1f);
+                                // Keep bridge up during the initial 0..180ms pre-animation gap before Ljfe attaches/fades
+                                if (ntpShrinkBridgeView != null && (now - ntpShrinkBridgeInstalledMs > 180L)) {
+                                    Log.i(TAG, "Removing NTP shrink bridge (settled) dt=" + (now - ntpShrinkBridgeInstalledMs) + "ms");
+                                    removeNtpShrinkBridge();
+                                }
                             }
                         }
                     } else {
                         lastHubToolbarAlpha = -1f;
+                        if (ntpShrinkBridgeView != null && (now - ntpShrinkBridgeInstalledMs > 450L)) {
+                            removeNtpShrinkBridge();
+                        }
                     }
                     if (optimisticLeavingHub && nowInTabSwitcher && (now - optimisticLeavingHubMs > 900L)) {
                         // Safety rollback only if Hub exit was somehow cancelled and Hub remained open
@@ -9701,6 +9968,7 @@ public final class CouiBrowserUiEnhancer {
                         } else {
                             optimisticLeavingHub = false;
                             hubTransitionWallpaperedNtp = false;
+                            removeNtpShrinkBridge();
                             setLeftBackToAddTarget(false);
                             viewBackdropValid = false;
                             viewBackdropDirty = true;
@@ -10169,10 +10437,16 @@ public final class CouiBrowserUiEnhancer {
             ObreezeCustomizeEngine.showCustomizeOverlay(activity, isDark, sb, currentBottomPadPx, new Runnable() {
                 @Override
                 public void run() {
-                    View decor = (activity.getWindow() != null) ? activity.getWindow().getDecorView() : null;
+                    final View decor = (activity.getWindow() != null) ? activity.getWindow().getDecorView() : null;
                     if (decor != null) {
+                        // Synchronously refresh ObreezeWallpaperView + NTP glass pills with the new blur level
+                        styleNtpColors(activity, decor, isDark);
                         styleTopAddressBarGlass(activity, decor, isDark,
                                 blurController != null && blurController.isBlurActive());
+                    }
+                    sNtpThumbNeedsRefresh = true;
+                    synchronized (sCapturedNtpSigMap) {
+                        sCapturedNtpSigMap.clear();
                     }
                     viewBackdropValid = false;
                     viewBackdropDirty = true;
@@ -10181,6 +10455,18 @@ public final class CouiBrowserUiEnhancer {
                     centerPillView.invalidate();
                     rightCircleView.invalidate();
                     if (flyoutOverlay != null) flyoutOverlay.invalidateCard();
+                    // Re-capture active NTP TabContentManager thumbnail on next frame after wallpaper redraw
+                    if (decor != null) {
+                        decor.post(new Runnable() {
+                            @Override
+                            public void run() {
+                                styleNtpColors(activity, decor, isDark);
+                                invalidateAndRecaptureNtpThumbnails(activity);
+                            }
+                        });
+                    } else {
+                        invalidateAndRecaptureNtpThumbnails(activity);
+                    }
                 }
             }, new Runnable() {
                 @Override
@@ -10239,7 +10525,15 @@ public final class CouiBrowserUiEnhancer {
                         break;
                     case ACTION_TABS:
                         if (!inTabSwitcher) {
-                            onHubTransitionStarting(true, inNtp && ObreezeCustomizeEngine.isWallpaperActive(activity));
+                            boolean wpNtp = inNtp && ObreezeCustomizeEngine.isWallpaperActive(activity);
+                            if (wpNtp) {
+                                if (sNtpThumbNeedsRefresh) {
+                                    styleNtpColors(activity, decor, isDark);
+                                    invalidateAndRecaptureNtpThumbnails(activity);
+                                }
+                                installNtpShrinkBridge(decor);
+                            }
+                            onHubTransitionStarting(true, wpNtp);
                         }
                         View tabBtn = decor.findViewById(ID_TAB_SWITCHER_BUTTON);
                         if (tabBtn != null) {

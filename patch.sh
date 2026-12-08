@@ -190,5 +190,11 @@ if [ -d "$SCRIPT_DIR/res/assets" ]; then
     mkdir -p chrome/android/java/assets
     cp $SCRIPT_DIR/res/assets/obreeze_calm_blue_*.webp chrome/android/java/assets/
 fi
+# Hook TabContentManager so NTP wallpaper/blur/theme changes synchronously invalidate & recapture Tab Switcher thumbnails
+TCM_JAVA="chrome/browser/tab_ui/android/java/src/org/chromium/chrome/browser/tab_ui/TabContentManager.java"
+if [ -f "$TCM_JAVA" ]; then
+    sed -i 's|mThumbnailScale = thumbnailScale;|&\n        org.chromium.chrome.browser.coui.CouiBrowserUiEnhancer.onTabContentManagerCreated(this);|' "$TCM_JAVA"
+    sed -i 's|nativePage.shouldCaptureThumbnail()|org.chromium.chrome.browser.coui.CouiBrowserUiEnhancer.shouldForceNativeThumbnailCapture(nativePage, nativePage.shouldCaptureThumbnail())|' "$TCM_JAVA"
+fi
 
 export PATCHED=1
