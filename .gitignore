@@ -5,9 +5,15 @@
 extensions/dist/
 keys/
 
-*.aab
-*.apk
-
+build/
+target/
+rust-core/target/
+.gradle/
+.cargo/
+.rustup/
 out/
 __pycache__/
+
+*.aab
+*.apk
 *.idsig

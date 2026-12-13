@@ -8,6 +8,11 @@ on:
         required: true
         type: string
         default: 'self-hosted' # ubuntu-latest
+      split_abi:
+        description: 'Build separate per-ABI release APKs (arm64-v8a, armeabi-v7a, x86, x86_64)'
+        required: false
+        type: boolean
+        default: true
   schedule:
     - cron: '0 0 */16 * *'
 
@@ -23,8 +28,12 @@ jobs:
       - uses: actions/checkout@v5
         with:
           submodules: true
-      
-      - name: Update 
+
+      - name: Setup Rust (4 Android ABIs)
+        run: |
+          rustup target add aarch64-linux-android armv7-linux-androideabi i686-linux-android x86_64-linux-android
+
+      - name: Update Vanadium
         run: |
           cd vanadium
           git fetch --tags
@@ -39,41 +48,38 @@ jobs:
           fi
 
       - name: Set ENV
-        run: | 
-          chmod +x *.sh
+        run: |
+          chmod +x *.sh rust-core/build_rust_core.sh coui/native/build_rive_native.sh
           echo "unix_time=$(date +%s)" >> $GITHUB_ENV
-    
-      - name: Build
+
+      - name: Build Split-ABI Release APKs
         env:
-            DEBIAN_FRONTEND: noninteractive
-            LOCAL_TEST_JKS: ${{ secrets.LOCAL_TEST_JKS }}
-            STORE_TEST_JKS: ${{ secrets.STORE_TEST_JKS }}
+          DEBIAN_FRONTEND: noninteractive
+          LOCAL_TEST_JKS: ${{ secrets.LOCAL_TEST_JKS }}
+          STORE_TEST_JKS: ${{ secrets.STORE_TEST_JKS }}
+          OBREEZE_SPLIT_ABI: ${{ github.event_name == 'workflow_dispatch' && inputs.split_abi || true }}
         run: |
-          ./build.sh
+          ./build.sh --split-abi
 
-      - name: Set
+      - name: Collect Per-ABI Release APKs
         run: |
-          export VERSION=$(find chromium/src/out/release -name '*arm64-v8a.apk' | sed 's/.*\///;s/\-arm64-v8a.apk$//')
+          export VERSION=$(grep -m1 -o '[0-9]\+\(\.[0-9]\+\)\{3\}' vanadium/args.gn)
           echo "VERSION=$VERSION" >> $GITHUB_ENV
-          mv $(find chromium/src/out/release -name '*arm64-v8a.aab') $VERSION-${{ env.unix_time }}-arm64-v8a.aab
-          mv $(find chromium/src/out/release -name '*arm64-v8a.apk') $VERSION-${{ env.unix_time }}-arm64-v8a.apk
-          mv $(find chromium/src/out/release -name '*armeabi-v7a.apk') $VERSION-${{ env.unix_time }}-armeabi-v7a.apk
+          mkdir -p release-apks
+          for apk in chromium/src/out/release/OBreezeBrowser-*-release.apk; do
+            [ -f "$apk" ] && mv "$apk" release-apks/
+          done
+          ls -lh release-apks/
 
-      - name: Publish
+      - name: Publish Release
         uses: softprops/action-gh-release@v2
         with:
           token: ${{ secrets.GITHUB_TOKEN }}
           name: v${{ env.VERSION }}
           tag_name: v${{ env.VERSION }}
-          files: |
-            ${{ env.VERSION }}-${{ env.unix_time }}-arm64-v8a.aab
-            ${{ env.VERSION }}-${{ env.unix_time }}-arm64-v8a.apk
-            ${{ env.VERSION }}-${{ env.unix_time }}-armeabi-v7a.apk
+          files: release-apks/OBreezeBrowser-*-release.apk
 
-      - name: Attest
+      - name: Attest Build Provenance
         uses: actions/attest-build-provenance@v4
         with:
-          subject-path: |
-            ${{ env.VERSION }}-${{ env.unix_time }}-arm64-v8a.aab
-            ${{ env.VERSION }}-${{ env.unix_time }}-arm64-v8a.apk
-            ${{ env.VERSION }}-${{ env.unix_time }}-armeabi-v7a.apk
+          subject-path: release-apks/OBreezeBrowser-*-release.apk

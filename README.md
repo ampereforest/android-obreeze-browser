@@ -1,109 +1,88 @@
-# OBreeze Browser for Android (ColorOS 17 / COUI Edition)
+# OBreeze Browser for Android
 
 [![Stars](https://img.shields.io/github/stars/ampereforest/android-obreeze-browser?label=Stars&logo=GitHub)](https://github.com/ampereforest/android-obreeze-browser)
-[![GitHub](https://img.shields.io/github/downloads/ampereforest/android-obreeze-browser/total?label=GitHub&logo=GitHub)](https://github.com/ampereforest/android-obreeze-browser/releases)
-[![license](https://img.shields.io/badge/License-GPLv2-blue.svg)](https://github.com/ampereforest/android-obreeze-browser/blob/main/LICENSE)
-[![build](https://img.shields.io/github/actions/workflow/status/ampereforest/android-obreeze-browser/build.yml)](https://github.com/ampereforest/android-obreeze-browser/actions/workflows/build.yml)
-[![release](https://img.shields.io/github/v/release/ampereforest/android-obreeze-browser)](https://github.com/ampereforest/android-obreeze-browser/releases)
+[![Downloads](https://img.shields.io/github/downloads/ampereforest/android-obreeze-browser/total?label=Downloads&logo=GitHub)](https://github.com/ampereforest/android-obreeze-browser/releases)
+[![License](https://img.shields.io/badge/License-GPLv2-blue.svg)](https://github.com/ampereforest/android-obreeze-browser/blob/main/LICENSE)
+[![Build](https://img.shields.io/github/actions/workflow/status/ampereforest/android-obreeze-browser/build.yml)](https://github.com/ampereforest/android-obreeze-browser/actions/workflows/build.yml)
+[![Release](https://img.shields.io/github/v/release/ampereforest/android-obreeze-browser)](https://github.com/ampereforest/android-obreeze-browser/releases)
 
-A secure and fully open-source, Chromium-based web browser (`io.github.ampereforest.breeze`) with support for extensions, based on [Vanadium](https://github.com/GrapheneOS/Vanadium) by [GrapheneOS](https://github.com/GrapheneOS) and customized with **ColorOS 17 (COUI 17) Liquid Glass navigation, surfaces, haptics, and authentic ColorOS Browser Normal & Flux monochrome adaptive icons**.
-
-### ColorOS 17 (COUI 17) Enhancements (`coui/java/org/chromium/chrome/browser/coui/CouiBrowserUiEnhancer.java`)
-- **ColorOS 17 Liquid Glass Floating Bottom Navigation Bar (`COUIBottomFloatingNavigationBar` + `LiquidGlassTabBar` Droplet Lens):** `56dp` floating capsule (`28dp` corner radius, `16dp` outside margins, `TYPE_FRAMEWORK_BOTTOM_BAR` frosted glass material with `ColorDodge`/`Overlay` + `Luminosity` dual blend layers, `TYPE_FRAMEWORK_CAPSULE_3` dual-lobe `30°/210°` specular rim, `SpotLightType.OpaqueMedium2` touch spotlight, and an interactive refractive Liquid Glass droplet indicator with `380ms` `OvershootInterpolator(1.1f)` volume-preserving liquid stretch, slide-to-select, and ColorOS ROM haptic `302`).
-- **ColorOS 17 Surfaces & About Repository Binding:** Inverted background hierarchy (`#F0F1F3` light / `#000000` AMOLED dark canvas with `#FFFFFF` / `#1C1C1E` cards), floating Liquid Glass NTP shortcut circles, swipe-expandable Liquid Glass Extension pill, and in-app repository reference (`https://github.com/ampereforest/android-obreeze-browser`).
-- **1:1 ColorOS Browser Normal & Flux Monochrome Icons:** Authentic ColorOS Browser planet-with-ring adaptive icon (`res/icon.svg`) and 3-tier Flux `<monochrome>` vector (`res/drawable/themed_app_icon.xml`).
-
-For the latest builds, see [**Releases**](https://github.com/ampereforest/android-obreeze-browser/releases/latest).
+**OBreeze Browser** is a fast, clean, privacy-friendly Android web browser built on the latest Chromium (`159`) with full browser extension support and a native **ColorOS 17 (COUI)** look and feel.
 
 [<img height="48" alt="Get it on GitHub" src="https://jqssun.github.io/images/badges/github.svg">](https://github.com/ampereforest/android-obreeze-browser/releases/latest)
 
 <img alt="OBreeze Browser for Android" src="fastlane/metadata/android/en-US/images/phoneScreenshots/1.png" />
 
-## Usage
+---
 
-### Installing Extensions
+## What Makes OBreeze Different
 
-You can install extensions from the following sources:
+- **Clean ColorOS 17 Design (Light & Dark Mode):** Crisp neutral light surfaces and true OLED-friendly dark surfaces across your home page, search screen, tab switcher, menus, and settings — never muddy or tinted by your phone's wallpaper.
+- **System-Matched Sliders & Toggles:** Just like ColorOS Settings, switches and sliders automatically pick up your phone's accent color while keeping every background clean and neutral.
+- **Effortless Floating Navigation:** A sleek floating bottom bar with `Search`, `Home`, and `Tabs` that you can tap or swipe across smoothly, paired with crisp outline-to-filled icons and tactile feedback.
+- **Floating Extension Circle & Full Extension Support:** Install extensions directly from the Chrome Web Store, Opera Add-ons, or Microsoft Edge Add-ons, and reach them quickly from the floating extension circle.
+- **Built-In Privacy & Link Cleaner:** Automatically strips annoying tracking tags (like `utm_*`, `fbclid`, and `gclid`) from links as you browse, powered by a lightweight native engine that uses zero battery in the background.
+- **Customizable Home Wallpaper:** Choose between the clean **Default** look or set your own photo under **Menu → Customize**, complete with an adjustable blur slider.
+- **Clean Capsule Undo Notifications:** Closing a tab shows a rounded floating pill right above the bottom bar with a one-tap **Undo** button — never hidden behind navigation buttons.
+
+---
+
+## How to Install
+
+### Step 1: Pick the right APK for your phone
+Go to the [**Latest Releases**](https://github.com/ampereforest/android-obreeze-browser/releases/latest) page and download the file that matches your device:
+
+| File | Which devices should pick this? |
+|---|---|
+| **`OBreezeBrowser-arm64-v8a-release.apk`** | **Almost all modern Android phones and tablets** (recommended for 99% of users). |
+| **`OBreezeBrowser-armeabi-v7a-release.apk`** | Older 32-bit Android phones. |
+
+> **Why separate APKs?** Shipping one slim file per phone architecture cuts the download size roughly in half compared to a single universal installer.
+
+### Step 2: Install on your phone
+1. Tap the downloaded `.apk` file in your phone's **Files** or **Downloads** app.
+2. If Android asks for permission to install apps from your file manager or browser, tap **Allow**.
+3. Tap **Install**, then open **OBreeze Browser** from your home screen.
+
+---
+
+## Installing Extensions
+
+OBreeze supports desktop-class extensions right on your phone:
 - [Chrome Web Store (Recommended)](https://chromewebstore.google.com/)
 - [Opera Add-ons](https://addons.opera.com/)
 - [Microsoft Edge Add-ons](https://microsoftedge.microsoft.com/addons/)
 
-You can also install from local CRX (or ZIP) file in the options page of the built-in [**Titanium Extension for Android**](https://github.com/jqssun/android-titanium-extension).
+To enable an extension in **Incognito** mode, open **Menu → Extensions → Manage extensions**, tap **Details** on the extension, and turn on **Allow in Incognito**.
 
-Additionally, you can load an unpacked extension manually for testing purposes by navigating to [`chrome://extensions`](chrome://extensions). Enable **Developer mode**, select **Load unpacked**, and choose the folder containing the extension in the Storage Access Framework (SAF) picker. It may take a moment for the extension to load.
-
-### Using Extensions
-
-To run an extension in Incognito (OTR) mode, go to **Manage extensions**, find the extension you want to use in Incognito mode, select **Details**, and turn on **Allow in Incognito**.
-
-For advanced features including external download manager, enhanced dark mode, and additional privacy options, you can use the built-in [**Titanium Extension for Android**](https://github.com/jqssun/android-titanium-extension).
-
-### Debug URLs
-
-To view and access the debug URLs, use [`chrome://chrome-urls`](chrome://chrome-urls). For **Experiments**, use [`chrome://flags`](chrome://flags).
-
-### WebRTC IP Policy
-
-The option is available by using the menu button <kbd>⋮</kbd> in the top right corner, then selecting **Settings**, **Privacy and security**. If you experience issues with WebRTC due to IPs being shielded by default (e.g. [Discord Voice](https://discord.com/blog/how-discord-handles-two-and-half-million-concurrent-voice-users-using-webrtc)), try changing it to **Default public interface only**, or **Default**.
-
-## Implementation
-
-> [!WARNING]
-> [OBreeze Browser for Android](#obreeze-browser-for-android-coloros-17--coui-edition) only attempts to improve security and privacy where possible. For better protection on Android, you should instead use [GrapheneOS](https://grapheneos.org) with [Vanadium](https://vanadium.app), which additionally integrates patches into Android System WebView and provides significant kernel and memory management hardening on the OS level.
-
-```mermaid
 ---
-config:
-  layout: dagre
+
+## Privacy Note
+
+OBreeze includes strong Chromium security defaults, link-tracking cleanup, and WebRTC IP privacy options (under **Menu → Settings → Privacy and security**). For full OS-level hardening, check out [GrapheneOS](https://grapheneos.org) and [Vanadium](https://vanadium.app).
+
 ---
-flowchart TD
- subgraph s1["Additional Patches"]
-        n5["Feature Overrides"]
-        n6["UI Overrides"]
-        n7["Manifest V2 + Secure Off Store Install Support"]
-        n8["Miscellaneous Fixes + Improvements"]
-  end
- subgraph s2["Vanadium"]
-        n9["Generic Patches<small><br>patches/*.patch</small>"]
-        n10["Subprojects Patches<small><br>subprojects_patches/**/*.patch</small>"]
-  end
- subgraph s3["OBreeze Browser for Android"]
-        n11["GN Build Configuration<small><br>args.gn</small>"]
-        n12["Signed Release"]
-  end
-    n1["Chromium"] --> s1 & s2
-    n5 --> n6
-    n6 --> n7
-    n7 --> n8
-    s1 --> s3
-    s2 --> s3
-    n11 --> n12
-    n5@{ shape: subproc}
-    n6@{ shape: subproc}
-    n7@{ shape: subproc}
-    n8@{ shape: subproc}
-    n9@{ shape: subproc}
-    n10@{ shape: subproc}
-    n11@{ shape: subproc}
-    n12@{ shape: subproc}
-    n1@{ shape: rounded}
-    classDef Aqua stroke-width:1px, stroke-dasharray:none, stroke:#46EDC8, fill:#DEFFF8, color:#378E7A
-    style n5 stroke:#FF6D00
-    style n7 stroke:#FF6D00
-```
-
-## Building
-
-All releases are built using [Actions](https://github.com/ampereforest/android-obreeze-browser/actions). Current releases can also be attested using [GitHub CLI](https://github.com/cli/cli).
-
-```shell
-gh attestation verify *.apk -R ampereforest/android-obreeze-browser
-```
-
-This repository provides the build script to compile on the latest Ubuntu, and may also work with other Linux distributions.
-
-To build these releases yourself via CI (e.g. GitHub Actions), fork this repository. Supply your `base64` encoded `keystore.jks` and `local.properties` (containing `keyAlias`, `keyPassword` and `storePassword`) to [**Repository secrets**](https://github.com/ampereforest/android-obreeze-browser/blob/main/.github/workflows/build.yml#L49-L50) under **Settings** > **Secrets and variables** > **Actions**. To generate a release, go to **Actions**, select **Build**, and select **Run workflow**. Under **Runner**, you can either use a GitHub-hosted runner by entering `ubuntu-latest`, or `self-hosted` for your own hardware.
 
 ## Credits
 
-This project builds on the huge community contributions from [Vanadium](https://github.com/GrapheneOS/Vanadium), [Titanium Browser for Android](https://github.com/jqssun/android-titanium-browser), and the privacy-focused, open-source approach shared by various Chromium projects. All credit goes to the original authors and contributors.
+OBreeze Browser is made possible by open-source projects and designers across the community:
+
+- [**Fluent Icons**](https://icon-sets.iconify.design/fluent/) by **Microsoft** (via [Iconify](https://iconify.design/)) — crisp vector icons used across navigation, menus, and the empty tab switcher.
+- [**Sonner**](https://github.com/emilkowalski/sonner) by **Emil Kowalski** — design inspiration for the clean, rounded floating Undo toast notifications.
+- [**Vanadium**](https://github.com/GrapheneOS/Vanadium) by **GrapheneOS** — security and privacy hardening patches.
+- [**Titanium Browser for Android**](https://github.com/jqssun/android-titanium-browser) & [**Titanium Extension**](https://github.com/jqssun/android-titanium-extension) — Chromium Android & extension foundation.
+
+<details>
+<summary>For Developers: Building & Verifying Releases</summary>
+
+Releases can be verified with the GitHub CLI:
+```bash
+gh attestation verify OBreezeBrowser-*.apk -R ampereforest/android-obreeze-browser
+```
+
+- Single-ABI local build: `./build.sh` (defaults to `arm64-v8a`)
+- Multi-ABI split release build: `./build.sh --split-abi`
+- Native 16 KB-aligned Rust core (`rust-core/`) & Rive engine (`coui/native/`):
+  `./rust-core/build_rust_core.sh --all-abis && ./coui/native/build_rive_native.sh --all-abis`
+- Chromium 159 bytecode hooks & fast packager reference: [`coui/SMALI_HOOKS.md`](coui/SMALI_HOOKS.md)
+
+</details>
