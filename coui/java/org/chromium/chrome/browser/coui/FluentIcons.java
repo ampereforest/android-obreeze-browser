@@ -76,7 +76,9 @@ public final class FluentIcons {
     public static final int TRANSLATE = 52;
     public static final int BOOK_OPEN = 53;
     public static final int SEND = 54;
-    public static final int COUNT = 55;
+    public static final int DELETE = 55;
+    public static final int DISMISS_CIRCLE = 56;
+    public static final int COUNT = 57;
 
     private static final Path[] CACHE = new Path[COUNT];
     private static final float[][] DATA = new float[COUNT][];
@@ -303,6 +305,14 @@ public final class FluentIcons {
     private static float[] data_SEND() {
         return new float[]{0f, 5.694f, 12f, 1f, 2.299f, 3.272f, 2f, 2.193f, 3.000f, 2.254f, 2.691f, 2.456f, 2.480f, 2f, 2.659f, 2.270f, 2.965f, 2.195f, 3.241f, 2.290f, 1f, 3.334f, 2.329f, 1f, 21.334f, 11.329f, 2f, 21.570f, 11.447f, 21.727f, 11.680f, 21.747f, 11.943f, 2f, 21.767f, 12.207f, 21.647f, 12.461f, 21.431f, 12.613f, 1f, 21.334f, 12.671f, 1f, 3.334f, 21.671f, 2f, 2.751f, 21.962f, 2.117f, 21.426f, 2.269f, 20.823f, 1f, 2.299f, 20.728f, 3f, 1f, 2.299f, 3.272f, 3f, 0f, 4.402f, 4.540f, 1f, 7.012f, 11.250f, 1f, 13.639f, 11.250f, 2f, 14.014f, 11.250f, 14.331f, 11.527f, 14.382f, 11.898f, 1f, 14.389f, 12f, 2f, 14.389f, 12.375f, 14.112f, 12.692f, 13.740f, 12.743f, 1f, 13.639f, 12.750f, 1f, 7.010f, 12.750f, 1f, 4.401f, 19.460f, 1f, 19.322f, 12f, 3f};
     }
+    // fluent:delete-24-regular
+    private static float[] data_DELETE() {
+        return new float[]{0f, 10f, 5f, 1f, 14f, 5f, 2f, 14f, 3.895f, 13.105f, 3f, 12f, 3f, 2f, 10.895f, 3f, 10f, 3.895f, 10f, 5f, 0f, 8.5f, 5f, 2f, 8.5f, 3.067f, 10.067f, 1.5f, 12f, 1.5f, 2f, 13.933f, 1.5f, 15.5f, 3.067f, 15.5f, 5f, 1f, 21.25f, 5f, 2f, 21.664f, 5f, 22f, 5.336f, 22f, 5.75f, 2f, 22f, 6.164f, 21.664f, 6.5f, 21.25f, 6.5f, 1f, 19.93f, 6.5f, 1f, 18.76f, 18.611f, 2f, 18.574f, 20.534f, 16.958f, 22.001f, 15.026f, 22f, 1f, 8.974f, 22f, 2f, 7.043f, 22f, 5.427f, 20.533f, 5.241f, 18.611f, 1f, 4.07f, 6.5f, 1f, 2.75f, 6.5f, 2f, 2.336f, 6.5f, 2f, 6.164f, 2f, 5.75f, 2f, 2f, 5.336f, 2.336f, 5f, 2.75f, 5f, 3f, 0f, 10.5f, 9.75f, 2f, 10.5f, 9.336f, 10.164f, 9f, 9.75f, 9f, 2f, 9.336f, 9f, 9f, 9.336f, 9f, 9.75f, 1f, 9f, 17.25f, 2f, 9f, 17.664f, 9.336f, 18f, 9.75f, 18f, 2f, 10.164f, 18f, 10.5f, 17.664f, 10.5f, 17.25f, 3f, 0f, 14.25f, 9f, 2f, 14.664f, 9f, 15f, 9.336f, 15f, 9.75f, 1f, 15f, 17.25f, 2f, 15f, 17.664f, 14.664f, 18f, 14.25f, 18f, 2f, 13.836f, 18f, 13.5f, 17.664f, 13.5f, 17.25f, 1f, 13.5f, 9.75f, 2f, 13.5f, 9.336f, 13.836f, 9f, 14.25f, 9f, 0f, 6.734f, 18.467f, 2f, 6.846f, 19.62f, 7.815f, 20.5f, 8.974f, 20.5f, 1f, 15.026f, 20.5f, 2f, 16.185f, 20.5f, 17.154f, 19.62f, 17.266f, 18.467f, 1f, 18.424f, 6.5f, 1f, 5.576f, 6.5f, 3f};
+    }
+    // fluent:dismiss-circle-24-regular
+    private static float[] data_DISMISS_CIRCLE() {
+        return new float[]{0f, 12f, 2f, 2f, 17.523f, 2f, 22f, 6.477f, 22f, 12f, 2f, 22f, 17.523f, 17.523f, 22f, 12f, 22f, 2f, 6.477f, 22f, 2f, 17.523f, 2f, 12f, 2f, 2f, 6.477f, 6.477f, 2f, 12f, 2f, 0f, 12f, 3.5f, 2f, 7.306f, 3.5f, 3.5f, 7.306f, 3.5f, 12f, 2f, 3.5f, 16.694f, 7.306f, 20.5f, 12f, 20.5f, 2f, 16.694f, 20.5f, 20.5f, 16.694f, 20.5f, 12f, 2f, 20.5f, 7.306f, 16.694f, 3.5f, 12f, 3.5f, 0f, 15.446f, 8.397f, 1f, 15.53f, 8.47f, 2f, 15.793f, 8.732f, 15.824f, 9.147f, 15.603f, 9.446f, 1f, 15.53f, 9.53f, 1f, 13.061f, 12f, 1f, 15.531f, 14.47f, 2f, 15.793f, 14.733f, 15.824f, 15.148f, 15.603f, 15.446f, 1f, 15.53f, 15.53f, 2f, 15.268f, 15.793f, 14.853f, 15.824f, 14.554f, 15.603f, 1f, 14.47f, 15.53f, 1f, 12f, 13.061f, 1f, 9.53f, 15.531f, 2f, 9.267f, 15.793f, 8.852f, 15.824f, 8.554f, 15.603f, 1f, 8.47f, 15.53f, 2f, 8.207f, 15.268f, 8.176f, 14.853f, 8.397f, 14.554f, 1f, 8.47f, 14.47f, 1f, 10.939f, 12f, 1f, 8.469f, 9.53f, 2f, 8.207f, 9.267f, 8.176f, 8.852f, 8.397f, 8.554f, 1f, 8.47f, 8.47f, 2f, 8.732f, 8.207f, 9.147f, 8.176f, 9.446f, 8.397f, 1f, 9.53f, 8.47f, 1f, 12f, 10.939f, 1f, 14.47f, 8.469f, 2f, 14.733f, 8.207f, 15.148f, 8.176f, 15.446f, 8.397f};
+    }
 
     public static Path getUnitPath(int id) {
         if (id < 0 || id >= COUNT) return null;
@@ -375,6 +385,8 @@ public final class FluentIcons {
             case TRANSLATE: return data_TRANSLATE();
             case BOOK_OPEN: return data_BOOK_OPEN();
             case SEND: return data_SEND();
+            case DELETE: return data_DELETE();
+            case DISMISS_CIRCLE: return data_DISMISS_CIRCLE();
             default: return new float[0];
         }
     }

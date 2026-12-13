@@ -6,19 +6,26 @@ import android.content.res.ColorStateList;
 import android.content.res.Configuration;
 import android.database.DataSetObserver;
 import android.graphics.Bitmap;
+import android.graphics.BlurMaskFilter;
 import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.ColorFilter;
 import android.graphics.Outline;
 import android.graphics.Paint;
+import android.graphics.Path;
 import android.graphics.PixelFormat;
+import android.graphics.PorterDuff;
+import android.graphics.PorterDuffColorFilter;
 import android.graphics.Rect;
 import android.graphics.RectF;
+import android.graphics.RenderEffect;
+import android.graphics.Shader;
 import android.graphics.Typeface;
 import android.graphics.drawable.BitmapDrawable;
 import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.LayerDrawable;
 import android.graphics.drawable.RippleDrawable;
 import android.graphics.drawable.StateListDrawable;
 import android.os.Build;
@@ -32,6 +39,8 @@ import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.ViewOutlineProvider;
+import android.view.ViewParent;
+import android.view.ViewTreeObserver;
 import android.view.Window;
 import android.view.WindowManager;
 import android.view.animation.AlphaAnimation;
@@ -42,11 +51,14 @@ import android.view.animation.OvershootInterpolator;
 import android.view.animation.PathInterpolator;
 import android.view.animation.ScaleAnimation;
 import android.view.animation.TranslateAnimation;
+import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ListAdapter;
 import android.widget.ListView;
 import android.widget.TextView;
+import java.lang.ref.WeakReference;
+import java.lang.reflect.Method;
 import java.util.Locale;
 
 /**
@@ -92,8 +104,19 @@ public final class CouiContextMenuEnhancer {
 
     private static final float CARD_RADIUS_DP = 26f;
     private static final float ROW_RADIUS_DP = 14f;
+    private static final String CTX_BLUR_TAG = "obreeze_ctx_blur_attached";
+    private static final String CTX_SHADOW_TAG = "obreeze_ctx_shadow_view";
+
+    private static volatile WeakReference<View> sActiveContextMenuCard;
 
     private CouiContextMenuEnhancer() {}
+
+    /** Returns true while a COUI web/image context menu card is actively visible on screen. */
+    public static boolean isContextMenuActive() {
+        WeakReference<View> ref = sActiveContextMenuCard;
+        View v = (ref != null) ? ref.get() : null;
+        return v != null && v.isAttachedToWindow() && v.isShown();
+    }
 
     private static boolean isDark(Context ctx) {
         if (ctx == null) return false;
@@ -190,21 +213,25 @@ public final class CouiContextMenuEnhancer {
             if (w != null && !isPopup) {
                 WindowManager.LayoutParams lp = w.getAttributes();
                 if (lp != null) {
-                    lp.dimAmount = dark ? 0.30f : 0.14f;
+                    lp.dimAmount = dark ? 0.24f : 0.11f;
                     w.setAttributes(lp);
                     w.addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);
                 }
             }
+            View outerCard = null;
             if (contentView != null) {
-                stylePopupContainer(contentView);
+                outerCard = stylePopupContainer(contentView);
             }
             if (rootLayout instanceof ViewGroup) {
                 ((ViewGroup) rootLayout).setClipChildren(false);
                 ((ViewGroup) rootLayout).setClipToPadding(false);
                 View card = rootLayout.findViewById(ID_CTX_CARD_ROOT);
                 if (card != null && card != contentView) {
-                    stylePopupContainer(card);
+                    outerCard = stylePopupContainer(card);
                 }
+            }
+            if (outerCard != null) {
+                attachNativeCouiBlur(outerCard, rootLayout, dark);
             }
         } catch (Throwable t) {
             Log.w(TAG, "onContextMenuDialogStart failed", t);
@@ -212,11 +239,11 @@ public final class CouiContextMenuEnhancer {
     }
 
     /**
-     * Applies authentic COUI ColorOS 17 26dp squircle card styling, neutral matte surface,
-     * 1px hairline border, and LV4 diffuse elevation shadow to the context menu container.
+     * Applies authentic COUI ColorOS 17 26dp squircle card styling, frosted surface,
+     * and ultra-thin 1px hairline border to the context menu container.
      */
-    public static void stylePopupContainer(View container) {
-        if (container == null) return;
+    public static View stylePopupContainer(View container) {
+        if (container == null) return null;
         try {
             final Context ctx = container.getContext();
             final boolean dark = isDark(ctx);
@@ -228,26 +255,28 @@ public final class CouiContextMenuEnhancer {
                 if (found != null) outerCard = found;
             }
 
-            // Clear Material 9-patch shadow padding & apply native COUI surface + hairline + LV4 elevation
+            // Clear Material 9-patch shadow padding & apply clean COUI frosted surface + 1px hairline
             outerCard.setPadding(0, 0, 0, 0);
-            outerCard.setBackground(new CouiPopupCardDrawable(ctx, dark, CARD_RADIUS_DP));
-            outerCard.setElevation(dpF(ctx, dark ? 20f : 18f));
-            if (Build.VERSION.SDK_INT >= 28) {
-                outerCard.setOutlineSpotShadowColor(dark ? 0x66000000 : 0x26000000);
-                outerCard.setOutlineAmbientShadowColor(dark ? 0x38000000 : 0x10000000);
-            }
-            outerCard.setOutlineProvider(new ViewOutlineProvider() {
-                @Override
-                public void getOutline(View view, Outline outline) {
-                    int w = view.getWidth();
-                    int h = view.getHeight();
-                    if (w > 0 && h > 0) {
-                        outline.setRoundRect(0, 0, w, h, radiusPx);
-                        outline.setAlpha(1.0f);
-                    }
+            if (!CTX_BLUR_TAG.equals(outerCard.getTag())) {
+                outerCard.setBackground(new CouiPopupCardDrawable(ctx, dark, CARD_RADIUS_DP, false));
+                outerCard.setElevation(dpF(ctx, dark ? 18f : 16f));
+                if (Build.VERSION.SDK_INT >= 28) {
+                    outerCard.setOutlineSpotShadowColor(dark ? 0x58000000 : 0x22000000);
+                    outerCard.setOutlineAmbientShadowColor(dark ? 0x30000000 : 0x0E000000);
                 }
-            });
-            outerCard.setClipToOutline(false);
+                outerCard.setOutlineProvider(new ViewOutlineProvider() {
+                    @Override
+                    public void getOutline(View view, Outline outline) {
+                        int w = view.getWidth();
+                        int h = view.getHeight();
+                        if (w > 0 && h > 0) {
+                            outline.setRoundRect(0, 0, w, h, radiusPx);
+                            outline.setAlpha(1.0f);
+                        }
+                    }
+                });
+                outerCard.setClipToOutline(false);
+            }
 
             // Inner FrameLayout directly wrapping ContextMenuListView: clip cleanly to 26dp rounded rect
             if (outerCard instanceof ViewGroup) {
@@ -273,8 +302,266 @@ public final class CouiContextMenuEnhancer {
                     }
                 }
             }
+            return outerCard;
         } catch (Throwable t) {
             Log.w(TAG, "stylePopupContainer failed", t);
+            return container;
+        }
+    }
+
+    /**
+     * Attaches hardware-accelerated Android 17 native COUI frosted blur to the Context Menu card:
+     *  - Tier 1: ViewRootImpl.createBackgroundBlurDrawable() (cross-window SurfaceFlinger Kawase blur
+     *    clipped strictly to the 26dp rounded card bounds — blurs webpages, images, AND Chrome UI).
+     *  - Tier 2: SurfaceViewBlurController SLOT_CONTEXT_MENU (proven 120fps SurfaceControl EffectLayer
+     *    with OplusBlurParam over Chromium's SurfaceView, pixel-locked via screen coordinates).
+     *  - Tier 3: ColorOS OplusViewBackgroundRenderEffect (pure Gaussian RenderEffect, zero glass rim).
+     * Always clears HWUI elevation + outline alpha to 0 and draws an outside-only ALPHA_8 diffuse shadow
+     * via clipOutPath so zero inner white-box seam can ever appear through the translucent frost.
+     */
+    private static void attachNativeCouiBlur(final View outerCard, final View rootLayout, final boolean dark) {
+        if (outerCard == null || Build.VERSION.SDK_INT < 31) return;
+        if (CTX_BLUR_TAG.equals(outerCard.getTag())) return;
+        outerCard.setTag(CTX_BLUR_TAG);
+        sActiveContextMenuCard = new WeakReference<View>(outerCard);
+
+        final Context ctx = outerCard.getContext();
+        final float radiusPx = dpF(ctx, CARD_RADIUS_DP);
+        final boolean[] surfaceBlurBound = {false};
+        final ViewTreeObserver.OnPreDrawListener[] preDrawHolder = new ViewTreeObserver.OnPreDrawListener[1];
+
+        final Runnable activateBlur = new Runnable() {
+            @Override
+            public void run() {
+                if (!outerCard.isAttachedToWindow()) return;
+
+                // Disable HWUI elevation shadow before activating translucent blur (anti-white-box rule)
+                boolean anyHwBlur = false;
+
+                // Tier 1: Native Android BackgroundBlurDrawable via ViewRootImpl
+                try {
+                    Method mVri = findMethodHierarchy(outerCard.getClass(), "getViewRootImpl");
+                    if (mVri != null) {
+                        mVri.setAccessible(true);
+                        Object vri = mVri.invoke(outerCard);
+                        if (vri != null) {
+                            Method mCreate = vri.getClass().getDeclaredMethod("createBackgroundBlurDrawable");
+                            mCreate.setAccessible(true);
+                            Object bbdObj = mCreate.invoke(vri);
+                            if (bbdObj instanceof Drawable) {
+                                Drawable bbd = (Drawable) bbdObj;
+                                int blurPx = dp(ctx, 26f);
+                                int frostCol = dark ? 0xC2202024 : 0xC2FFFFFF;
+                                bbd.getClass().getMethod("setBlurRadius", int.class).invoke(bbd, blurPx);
+                                bbd.getClass().getMethod("setCornerRadius", float.class).invoke(bbd, radiusPx);
+                                bbd.getClass().getMethod("setColor", int.class).invoke(bbd, frostCol);
+                                Drawable hairline = new CouiFrostHairlineDrawable(ctx, dark, CARD_RADIUS_DP);
+                                LayerDrawable layer = new LayerDrawable(new Drawable[]{bbd, hairline});
+                                outerCard.setBackground(layer);
+                                anyHwBlur = true;
+                                Log.i(TAG, "ContextMenu native BackgroundBlurDrawable ACTIVE blurPx=" + blurPx);
+                            }
+                        }
+                    }
+                } catch (Throwable t) {
+                    Log.i(TAG, "ContextMenu BackgroundBlurDrawable fallback: " + t.getClass().getSimpleName());
+                }
+
+                // Tier 2: Proven SurfaceControl hardware blur over Chromium's SurfaceView
+                if (!anyHwBlur && CouiBrowserUiEnhancer.setContextMenuBlurTarget(outerCard, CARD_RADIUS_DP, 24)) {
+                    surfaceBlurBound[0] = true;
+                    outerCard.setBackground(new CouiPopupCardDrawable(ctx, dark, CARD_RADIUS_DP, true));
+                    anyHwBlur = true;
+                    preDrawHolder[0] = new ViewTreeObserver.OnPreDrawListener() {
+                        @Override
+                        public boolean onPreDraw() {
+                            CouiBrowserUiEnhancer.updateContextMenuBlur();
+                            return true;
+                        }
+                    };
+                    outerCard.getViewTreeObserver().addOnPreDrawListener(preDrawHolder[0]);
+                    CouiBrowserUiEnhancer.updateContextMenuBlur();
+                    Log.i(TAG, "ContextMenu SurfaceControl hardware blur ACTIVE");
+                }
+
+                // Tier 3: ColorOS OplusViewBackgroundRenderEffect (pure Gaussian blur, zero glass rim)
+                if (!anyHwBlur) {
+                    try {
+                        float blurPx = dpF(ctx, 24f);
+                        RenderEffect blur = RenderEffect.createBlurEffect(blurPx, blurPx, Shader.TileMode.MIRROR);
+                        Class<?> bgEffectCls = Class.forName("com.oplus.view.OplusViewBackgroundRenderEffect");
+                        Method setBg = bgEffectCls.getMethod("setBackgroundRenderEffect", RenderEffect.class, View.class);
+                        setBg.invoke(null, blur, outerCard);
+                        outerCard.setBackground(new CouiPopupCardDrawable(ctx, dark, CARD_RADIUS_DP, true));
+                        anyHwBlur = true;
+                        Log.i(TAG, "ContextMenu OplusViewBackgroundRenderEffect ACTIVE");
+                    } catch (Throwable t) {
+                        Log.i(TAG, "ContextMenu OplusViewBackgroundRenderEffect fallback: " + t.getClass().getSimpleName());
+                    }
+                }
+
+                if (anyHwBlur) {
+                    outerCard.setElevation(0f);
+                    outerCard.setTranslationZ(0f);
+                    outerCard.setOutlineProvider(new ViewOutlineProvider() {
+                        @Override
+                        public void getOutline(View view, Outline outline) {
+                            int w = view.getWidth();
+                            int h = view.getHeight();
+                            if (w > 0 && h > 0) {
+                                outline.setRoundRect(0, 0, w, h, radiusPx);
+                                outline.setAlpha(0f);
+                            }
+                        }
+                    });
+                    outerCard.setClipToOutline(true);
+                    installOutsideShadowBehind(outerCard, rootLayout, dark);
+                }
+            }
+        };
+
+        outerCard.addOnAttachStateChangeListener(new View.OnAttachStateChangeListener() {
+            @Override
+            public void onViewAttachedToWindow(View v) {
+                v.post(activateBlur);
+            }
+
+            @Override
+            public void onViewDetachedFromWindow(View v) {
+                if (preDrawHolder[0] != null) {
+                    try {
+                        v.getViewTreeObserver().removeOnPreDrawListener(preDrawHolder[0]);
+                    } catch (Throwable ignored) {}
+                    preDrawHolder[0] = null;
+                }
+                if (surfaceBlurBound[0]) {
+                    surfaceBlurBound[0] = false;
+                    CouiBrowserUiEnhancer.clearContextMenuBlurTarget(v);
+                }
+                WeakReference<View> cur = sActiveContextMenuCard;
+                if (cur != null && cur.get() == v) {
+                    sActiveContextMenuCard = null;
+                }
+            }
+        });
+
+        if (outerCard.isAttachedToWindow()) {
+            outerCard.post(activateBlur);
+        }
+    }
+
+    private static Method findMethodHierarchy(Class<?> cls, String name) {
+        Class<?> c = cls;
+        while (c != null && c != Object.class) {
+            try {
+                return c.getDeclaredMethod(name);
+            } catch (NoSuchMethodException ignored) {}
+            c = c.getSuperclass();
+        }
+        return null;
+    }
+
+    private static void installOutsideShadowBehind(final View outerCard, View rootLayout, boolean dark) {
+        ViewParent p = outerCard.getParent();
+        ViewGroup host = (p instanceof ViewGroup) ? (ViewGroup) p
+                : ((rootLayout instanceof ViewGroup) ? (ViewGroup) rootLayout : null);
+        if (host == null) return;
+        if (host.findViewWithTag(CTX_SHADOW_TAG) != null) return;
+        final CouiOutsideShadowView shadow = new CouiOutsideShadowView(outerCard.getContext(), outerCard, dark, CARD_RADIUS_DP);
+        shadow.setTag(CTX_SHADOW_TAG);
+        int idx = host.indexOfChild(outerCard);
+        if (idx < 0) idx = 0;
+        host.addView(shadow, idx, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        outerCard.addOnLayoutChangeListener(new View.OnLayoutChangeListener() {
+            @Override
+            public void onLayoutChange(View v, int l, int t, int r, int b, int ol, int ot, int orr, int ob) {
+                shadow.invalidate();
+                CouiBrowserUiEnhancer.updateContextMenuBlur();
+            }
+        });
+    }
+
+    /**
+     * Outside-only ALPHA_8 diffuse drop shadow drawn strictly outside the translucent frosted
+     * context menu card via canvas.clipOutPath() so zero HWUI white-box artifact can bleed through.
+     */
+    private static final class CouiOutsideShadowView extends View {
+        private final WeakReference<View> targetRef;
+        private final boolean isDark;
+        private final float radiusPx;
+        private final int padPx;
+        private final float yOffPx;
+        private Bitmap shadowBmp;
+        private int bmpW = -1, bmpH = -1;
+        private final Paint drawPaint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
+        private final Path clipPath = new Path();
+        private final RectF clipRect = new RectF();
+        private final int[] hostLoc = new int[2];
+        private final int[] targetLoc = new int[2];
+
+        CouiOutsideShadowView(Context ctx, View target, boolean isDark, float radiusDp) {
+            super(ctx);
+            this.targetRef = new WeakReference<View>(target);
+            this.isDark = isDark;
+            this.radiusPx = dpF(ctx, radiusDp);
+            this.padPx = dp(ctx, 26f);
+            this.yOffPx = dpF(ctx, 6f);
+            setClickable(false);
+            setFocusable(false);
+            setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        }
+
+        private void ensureBmp(int w, int h) {
+            if (w <= 0 || h <= 0) return;
+            if (shadowBmp != null && bmpW == w && bmpH == h) return;
+            Bitmap b = Bitmap.createBitmap(w + padPx * 2, h + padPx * 2, Bitmap.Config.ALPHA_8);
+            Canvas c = new Canvas(b);
+            Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+            p.setColor(0xFF000000);
+            p.setMaskFilter(new BlurMaskFilter(dpF(getContext(), 18f), BlurMaskFilter.Blur.NORMAL));
+            c.drawRoundRect(new RectF(padPx, padPx, padPx + w, padPx + h), radiusPx, radiusPx, p);
+            if (shadowBmp != null) shadowBmp.recycle();
+            shadowBmp = b;
+            bmpW = w;
+            bmpH = h;
+        }
+
+        @Override
+        protected void onDraw(Canvas canvas) {
+            View t = targetRef.get();
+            if (t == null || !t.isShown() || t.getAlpha() <= 0.05f) return;
+            int w = t.getWidth();
+            int h = t.getHeight();
+            if (w <= 0 || h <= 0) return;
+            ensureBmp(w, h);
+            if (shadowBmp == null) return;
+            getLocationInWindow(hostLoc);
+            t.getLocationInWindow(targetLoc);
+            float cl = targetLoc[0] - hostLoc[0];
+            float ct = targetLoc[1] - hostLoc[1];
+            int baseA = isDark ? 0x52 : 0x22;
+            int a = Math.max(0, Math.min(255, Math.round(baseA * t.getAlpha())));
+            if (a <= 0) return;
+            int save = canvas.save();
+            clipPath.rewind();
+            clipRect.set(cl, ct, cl + w, ct + h);
+            clipPath.addRoundRect(clipRect, radiusPx, radiusPx, Path.Direction.CW);
+            canvas.clipOutPath(clipPath);
+            drawPaint.setColorFilter(new PorterDuffColorFilter(Color.argb(a, 0, 0, 0), PorterDuff.Mode.SRC_IN));
+            canvas.drawBitmap(shadowBmp, cl - padPx, ct - padPx + yOffPx, drawPaint);
+            canvas.restoreToCount(save);
+        }
+
+        @Override
+        protected void onDetachedFromWindow() {
+            if (shadowBmp != null) {
+                shadowBmp.recycle();
+                shadowBmp = null;
+                bmpW = -1;
+                bmpH = -1;
+            }
+            super.onDetachedFromWindow();
         }
     }
 
@@ -314,6 +601,14 @@ public final class CouiContextMenuEnhancer {
             transAnim.setInterpolator(new DecelerateInterpolator(2.0f));
             set.addAnimation(transAnim);
         } else {
+            // Immediately fade out outside shadow and release SurfaceControl blur on dismiss start
+            if (card != null && card.getParent() instanceof ViewGroup) {
+                View shadow = ((ViewGroup) card.getParent()).findViewWithTag(CTX_SHADOW_TAG);
+                if (shadow != null) {
+                    shadow.animate().alpha(0f).setDuration(Math.max(1L, Math.round(120f * scale))).start();
+                }
+            }
+            CouiBrowserUiEnhancer.clearContextMenuBlurTarget(card);
             PathInterpolator exitCurve = new PathInterpolator(0.3f, 0.0f, 0.8f, 1.0f);
             ScaleAnimation scaleAnim = new ScaleAnimation(
                     1.0f, 0.88f, 1.0f, 0.88f,
@@ -698,24 +993,27 @@ public final class CouiContextMenuEnhancer {
     }
 
     /**
-     * Clean matte COUI ColorOS 17 popup container drawable:
-     * Solid neutral surface (#FFFFFF Light / #242426 Dark) + crisp 1px hairline contour.
+     * Clean COUI ColorOS 17 popup container drawable:
+     * Translucent frosted neutral glaze when hardware blur is active (or crisp solid COUI fallback)
+     * + ultra-thin 1px hairline border (zero thick Liquid Glass outer rim).
      */
     private static final class CouiPopupCardDrawable extends Drawable {
         private final float radiusPx;
-        private final boolean isDark;
         private final Paint fillPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Paint borderPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final RectF rf = new RectF();
 
-        CouiPopupCardDrawable(Context ctx, boolean isDark, float radiusDp) {
-            this.isDark = isDark;
+        CouiPopupCardDrawable(Context ctx, boolean isDark, float radiusDp, boolean frosted) {
             this.radiusPx = dpF(ctx, radiusDp);
             fillPaint.setStyle(Paint.Style.FILL);
-            fillPaint.setColor(isDark ? 0xFF242426 : 0xFFFFFFFF);
+            if (frosted) {
+                fillPaint.setColor(isDark ? 0xC2202024 : 0xC2FFFFFF);
+            } else {
+                fillPaint.setColor(isDark ? 0xF2242426 : 0xF2FFFFFF);
+            }
             borderPaint.setStyle(Paint.Style.STROKE);
             borderPaint.setStrokeWidth(1.0f);
-            borderPaint.setColor(isDark ? 0x1FFFFFFF : 0x14000000);
+            borderPaint.setColor(isDark ? 0x22FFFFFF : 0x18000000);
         }
 
         @Override
@@ -724,6 +1022,32 @@ public final class CouiContextMenuEnhancer {
             if (b.width() <= 0 || b.height() <= 0) return;
             rf.set(b.left + 0.5f, b.top + 0.5f, b.right - 0.5f, b.bottom - 0.5f);
             canvas.drawRoundRect(rf, radiusPx, radiusPx, fillPaint);
+            canvas.drawRoundRect(rf, Math.max(0f, radiusPx - 0.5f), Math.max(0f, radiusPx - 0.5f), borderPaint);
+        }
+
+        @Override public void setAlpha(int alpha) {}
+        @Override public void setColorFilter(ColorFilter cf) {}
+        @Override public int getOpacity() { return PixelFormat.TRANSLUCENT; }
+    }
+
+    /** Ultra-thin 1px COUI hairline overlay layered cleanly on top of native BackgroundBlurDrawable. */
+    private static final class CouiFrostHairlineDrawable extends Drawable {
+        private final float radiusPx;
+        private final Paint borderPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final RectF rf = new RectF();
+
+        CouiFrostHairlineDrawable(Context ctx, boolean isDark, float radiusDp) {
+            this.radiusPx = dpF(ctx, radiusDp);
+            borderPaint.setStyle(Paint.Style.STROKE);
+            borderPaint.setStrokeWidth(1.0f);
+            borderPaint.setColor(isDark ? 0x22FFFFFF : 0x18000000);
+        }
+
+        @Override
+        public void draw(Canvas canvas) {
+            Rect b = getBounds();
+            if (b.width() <= 0 || b.height() <= 0) return;
+            rf.set(b.left + 0.5f, b.top + 0.5f, b.right - 0.5f, b.bottom - 0.5f);
             canvas.drawRoundRect(rf, Math.max(0f, radiusPx - 0.5f), Math.max(0f, radiusPx - 0.5f), borderPaint);
         }
 
