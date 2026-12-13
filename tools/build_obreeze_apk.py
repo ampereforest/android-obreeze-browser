@@ -1187,6 +1187,97 @@ def apply_all_159_smali_hooks(smali_root: Path):
         "Slider.onDraw",
     ), "MaterialSlider")
 
+    # 35. ContextMenuListView (setAdapter -> COUI adapter + Fluent icons; onMeasure -> COUI compact width)
+    def patch_ctx_list(t):
+        t = _regex_sub_once(
+            t,
+            _ins_pat(
+                ".method public final setAdapter(Landroid/widget/ListAdapter;)V",
+                ".registers 6",
+                "invoke-super {p0, p1}, Landroid/widget/ListView;->setAdapter(Landroid/widget/ListAdapter;)V",
+            ),
+            ".method public final setAdapter(Landroid/widget/ListAdapter;)V\n"
+            "    .registers 6\n\n"
+            "    invoke-static {p0, p1}, Lorg/chromium/chrome/browser/coui/CouiContextMenuEnhancer;->wrapAdapterAndStyleList(Landroid/widget/ListView;Landroid/widget/ListAdapter;)Landroid/widget/ListAdapter;\n\n"
+            "    move-result-object p1\n\n"
+            "    invoke-super {p0, p1}, Landroid/widget/ListView;->setAdapter(Landroid/widget/ListAdapter;)V",
+            "ContextMenuListView.setAdapter",
+        )
+        t = _regex_sub_once(
+            t,
+            _ins_pat(
+                "const/high16 v0, 0x40000000    # 2.0f",
+                "invoke-static {p1, v0}, Landroid/view/View$MeasureSpec;->makeMeasureSpec(II)I",
+            ),
+            "invoke-static {p0, p1}, Lorg/chromium/chrome/browser/coui/CouiContextMenuEnhancer;->clampContextMenuWidth(Landroid/view/View;I)I\n\n"
+            "    move-result p1\n\n"
+            "    const/high16 v0, 0x40000000    # 2.0f\n\n"
+            "    invoke-static {p1, v0}, Landroid/view/View$MeasureSpec;->makeMeasureSpec(II)I",
+            "ContextMenuListView.onMeasure",
+        )
+        return t
+    apply("dex1/org/chromium/chrome/browser/contextmenu/ContextMenuListView.smali", patch_ctx_list, "ContextMenuListView")
+
+    # 36. ContextMenuDialog (yf3.onStart -> COUI 26dp card + LV4 shadow; yf3.dismiss -> COUI exit anim)
+    def patch_yf3(t):
+        t = _regex_sub_once(
+            t,
+            _ins_pat(
+                "iput-object v1, v0, Lyf3;->O:Luv4;",
+                ":cond_19f",
+                "return-void",
+            ),
+            "iput-object v1, v0, Lyf3;->O:Luv4;\n\n"
+            "    :cond_19f\n"
+            "    iget-object v1, v0, Lyf3;->E:Landroid/view/View;\n\n"
+            "    iget-object v2, v0, Lyf3;->M:Landroid/view/View;\n\n"
+            "    iget-boolean v3, v0, Lyf3;->F:Z\n\n"
+            "    invoke-static {v0, v1, v2, v3}, Lorg/chromium/chrome/browser/coui/CouiContextMenuEnhancer;->onContextMenuDialogStart(Landroid/app/Dialog;Landroid/view/View;Landroid/view/View;Z)V\n\n"
+            "    return-void",
+            "yf3.onStart",
+        )
+        t = _regex_sub_once(
+            t,
+            _ins_pat(
+                "invoke-static {v3, v2, v1}, Lyf3;->g(FFZ)Landroid/view/animation/ScaleAnimation;",
+                "move-result-object v1",
+            ),
+            "invoke-static {v0, v3, v2, v1}, Lorg/chromium/chrome/browser/coui/CouiContextMenuEnhancer;->createPopupAnimation(Landroid/view/View;FFZ)Landroid/view/animation/Animation;\n\n"
+            "    move-result-object v1",
+            "yf3.dismiss",
+        )
+        return t
+    apply("dex1/yf3.smali", patch_yf3, "ContextMenuDialog")
+
+    # 37. ContextMenuDialog layout listener (vf3.onLayoutChange -> COUI spring enter anim & popup card style)
+    def patch_vf3(t):
+        t = _regex_sub_once(
+            t,
+            _ins_pat(
+                "iput-object v0, v9, Lyf3;->L:Lfp;",
+                "invoke-virtual {v0}, Lfp;->i()V",
+            ),
+            "iput-object v0, v9, Lyf3;->L:Lfp;\n\n"
+            "    iget-object v1, v9, Lyf3;->E:Landroid/view/View;\n\n"
+            "    invoke-static {v1}, Lorg/chromium/chrome/browser/coui/CouiContextMenuEnhancer;->stylePopupContainer(Landroid/view/View;)V\n\n"
+            "    invoke-virtual {v0}, Lfp;->i()V",
+            "vf3.popupStyle",
+        )
+        t = _regex_sub_once(
+            t,
+            _ins_pat(
+                "invoke-static {v1, v2, v15}, Lyf3;->g(FFZ)Landroid/view/animation/ScaleAnimation;",
+                "move-result-object v1",
+                "invoke-virtual {v4, v1}, Landroid/view/View;->startAnimation(Landroid/view/animation/Animation;)V",
+            ),
+            "invoke-static {v4, v1, v2, v15}, Lorg/chromium/chrome/browser/coui/CouiContextMenuEnhancer;->createPopupAnimation(Landroid/view/View;FFZ)Landroid/view/animation/Animation;\n\n"
+            "    move-result-object v1\n\n"
+            "    invoke-virtual {v4, v1}, Landroid/view/View;->startAnimation(Landroid/view/animation/Animation;)V",
+            "vf3.enterAnim",
+        )
+        return t
+    apply("dex1/vf3.smali", patch_vf3, "ContextMenuDialogAnim")
+
     print(f"  [SMALI] Applied {hooks_applied} hook groups cleanly.")
 
 
@@ -1254,6 +1345,9 @@ DEX1_HOOK_CLASSES = [
     "Lldg;",
     "Landroidx/appcompat/widget/SwitchCompat;",
     "Lcom/google/android/material/slider/Slider;",
+    "Lorg/chromium/chrome/browser/contextmenu/ContextMenuListView;",
+    "Lyf3;",
+    "Lvf3;",
 ]
 
 DEX2_HOOK_CLASSES = [

@@ -2725,7 +2725,7 @@ public final class CouiBrowserUiEnhancer {
                 }
                 wp = wv.getParent();
             }
-            String pillTag = "coui_ntp_glass_r16_" + (isDark ? "d" : "l");
+            String pillTag = "coui_ntp_matte_v4_" + (isDark ? "d" : "l");
             if (!pillTag.equals(pillTarget.getTag())) {
                 pillTarget.setBackground(new CouiNtpGlassPillDrawable(activity, pillTarget, isDark));
                 pillTarget.setTag(pillTag);
@@ -2867,31 +2867,26 @@ public final class CouiBrowserUiEnhancer {
     }
 
     /**
-     * ColorOS 17 Liquid Glass capsule drawable for the NTP Search Pill:
-     * Translucent luminous frosted fill + top-to-bottom glass sheen + dual-edge specular rim + hairline contour.
-     * Uses zero HWUI elevation so no opaque-occluder shadow box can bleed through.
+     * Native COUI ColorOS 17 capsule drawable for the NTP Search Pill:
+     * Clean matte neutral surface (#242426 Dark / #FFFFFF Light) + ultra-thin 1px hairline border,
+     * matching the bottom floating navigation bar 1:1 with zero glossy bevel or specular glass rim.
+     * When a user custom wallpaper is active, softly frosts over the refracted wallpaper cleanly.
      */
     private static final class CouiNtpGlassPillDrawable extends Drawable {
         private final Context ctx;
         private final WeakReference<View> hostRef;
         private final boolean isDark;
         private final Paint fillPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final Paint sheenPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final Paint rimPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Paint borderPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final RectF rf = new RectF();
-        private int lastW = -1, lastH = -1;
 
         CouiNtpGlassPillDrawable(Context ctx, View host, boolean isDark) {
             this.ctx = ctx;
             this.hostRef = new WeakReference<>(host);
             this.isDark = isDark;
             fillPaint.setStyle(Paint.Style.FILL);
-            sheenPaint.setStyle(Paint.Style.FILL);
-            rimPaint.setStyle(Paint.Style.STROKE);
-            rimPaint.setStrokeWidth(dpF(ctx, 0.9f));
             borderPaint.setStyle(Paint.Style.STROKE);
-            borderPaint.setStrokeWidth(Math.max(1f, dpF(ctx, 0.6f)));
+            borderPaint.setStrokeWidth(1.0f);
         }
 
         @Override
@@ -2903,41 +2898,17 @@ public final class CouiBrowserUiEnhancer {
             float r = h * 0.5f;
             rf.set(b.left + 0.5f, b.top + 0.5f, b.right - 0.5f, b.bottom - 0.5f);
 
-            if (w != lastW || h != lastH) {
-                lastW = w;
-                lastH = h;
-                sheenPaint.setShader(new LinearGradient(
-                        0f, b.top, 0f, b.bottom,
-                        isDark
-                                ? new int[]{0x26FFFFFF, 0x06FFFFFF, 0x10000000}
-                                : new int[]{0x70FFFFFF, 0x18FFFFFF, 0x12DCE4F0},
-                        new float[]{0f, 0.48f, 1f},
-                        Shader.TileMode.CLAMP));
-                rimPaint.setShader(new LinearGradient(
-                        0f, b.top, 0f, b.bottom,
-                        isDark
-                                ? new int[]{0x66FFFFFF, 0x1EFFFFFF, 0x48FFFFFF}
-                                : new int[]{0xFFFFFFFF, 0x58FFFFFF, 0xF0FFFFFF},
-                        new float[]{0f, 0.5f, 1f},
-                        Shader.TileMode.CLAMP));
-            }
-
             View host = hostRef.get();
             boolean refracted = CouiLiquidGlassShader.drawRefractedWallpaperGlass(canvas, host, rf, r, isDark);
             fillPaint.setColor(refracted
-                    ? (isDark ? 0x62161E2A : 0x7AFFFFFF)
-                    : (isDark ? 0xD81E1E22 : 0xF2FFFFFF));
+                    ? (isDark ? 0xB8202024 : 0xD4FFFFFF)
+                    : (isDark ? 0xFF242426 : 0xFFFFFFFF));
             canvas.drawRoundRect(rf, r, r, fillPaint);
-            canvas.drawRoundRect(rf, r, r, sheenPaint);
 
-            borderPaint.setColor(isDark ? 0x22FFFFFF : 0x12000000);
-            canvas.drawRoundRect(rf, r, r, borderPaint);
-
-            rf.inset(dpF(ctx, 0.65f), dpF(ctx, 0.65f));
-            float innerR = Math.max(0f, r - dpF(ctx, 0.65f));
-            if (!CouiLiquidGlassShader.drawSpecularGlassRim(canvas, rf, innerR, isDark, dpF(ctx, 1.25f))) {
-                canvas.drawRoundRect(rf, innerR, innerR, rimPaint);
-            }
+            borderPaint.setShader(null);
+            borderPaint.setStrokeWidth(1.0f);
+            borderPaint.setColor(isDark ? 0x1FFFFFFF : 0x14000000);
+            canvas.drawRoundRect(rf, Math.max(0f, r - 0.5f), Math.max(0f, r - 0.5f), borderPaint);
         }
 
         @Override public void setAlpha(int alpha) {}
@@ -2970,28 +2941,25 @@ public final class CouiBrowserUiEnhancer {
     }
 
     /**
-     * Floating 58dp Liquid Glass circle drawable for NTP shortcut tiles (1:1 visual parity with bottom <- / ≡ buttons):
-     * luminous frosted glass fill + diagonal sheen + subtle outer hairline contour + crisp specular rim.
+     * Native COUI ColorOS 17 58dp matte circle drawable for NTP shortcut tiles
+     * (1:1 visual parity with bottom <- / ≡ buttons: matte #242426 dark / #FFFFFF light
+     * + ultra-thin 1px hairline border, zero fake glossy bevel or specular glass rim).
      */
     private static final class CouiNtpGlassCircleDrawable extends Drawable {
         private final Context ctx;
         private final WeakReference<View> hostRef;
         private final boolean isDark;
         private final Paint fillPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final Paint sheenPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Paint borderPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final RectF rf = new RectF();
-        private LinearGradient cachedSheen;
-        private LinearGradient cachedRim;
-        private int lastW = -1, lastH = -1;
 
         CouiNtpGlassCircleDrawable(Context ctx, View host, boolean isDark) {
             this.ctx = ctx;
             this.hostRef = new WeakReference<>(host);
             this.isDark = isDark;
             fillPaint.setStyle(Paint.Style.FILL);
-            sheenPaint.setStyle(Paint.Style.FILL);
             borderPaint.setStyle(Paint.Style.STROKE);
+            borderPaint.setStrokeWidth(1.0f);
         }
 
         @Override
@@ -3001,53 +2969,19 @@ public final class CouiBrowserUiEnhancer {
             int h = b.height();
             if (w <= 0 || h <= 0) return;
             float r = Math.min(w, h) * 0.5f;
-            rf.set(b.left + 0.75f, b.top + 0.75f, b.right - 0.75f, b.bottom - 0.75f);
-
-            if (w != lastW || h != lastH || cachedSheen == null || cachedRim == null) {
-                lastW = w;
-                lastH = h;
-                cachedSheen = new LinearGradient(
-                        b.left, b.top, b.left + w * 0.55f, b.bottom,
-                        isDark
-                                ? new int[]{0x26FFFFFF, 0x06FFFFFF, 0x0E000000}
-                                : new int[]{0x76FFFFFF, 0x1CFFFFFF, 0x12DCE4F0},
-                        new float[]{0f, 0.52f, 1f},
-                        Shader.TileMode.CLAMP);
-                cachedRim = new LinearGradient(
-                        b.left, b.top, b.right, b.bottom,
-                        isDark
-                                ? new int[]{0x74FFFFFF, 0x22FFFFFF, 0x4EFFFFFF}
-                                : new int[]{0xFFFFFFFF, 0x62FFFFFF, 0xF2FFFFFF},
-                        new float[]{0f, 0.5f, 1f},
-                        Shader.TileMode.CLAMP);
-            }
+            rf.set(b.left + 0.5f, b.top + 0.5f, b.right - 0.5f, b.bottom - 0.5f);
 
             View host = hostRef.get();
             boolean refracted = CouiLiquidGlassShader.drawRefractedWallpaperGlass(canvas, host, rf, r, isDark);
-            // Luminous Liquid Glass glaze over real AGSL refracted calm-blue liquid wallpaper
             fillPaint.setColor(refracted
-                    ? (isDark ? 0x5E141C28 : 0x6EFFFFFF)
-                    : (isDark ? 0xD816161A : 0xF0FFFFFF));
+                    ? (isDark ? 0xB8202024 : 0xD4FFFFFF)
+                    : (isDark ? 0xFF242426 : 0xFFFFFFFF));
             canvas.drawRoundRect(rf, r, r, fillPaint);
 
-            sheenPaint.setShader(cachedSheen);
-            canvas.drawRoundRect(rf, r, r, sheenPaint);
-
-            // Subtle outer hairline contour
             borderPaint.setShader(null);
-            borderPaint.setStrokeWidth(dpF(ctx, 0.6f));
-            borderPaint.setColor(isDark ? 0x28FFFFFF : 0x14000000);
-            canvas.drawRoundRect(rf, r, r, borderPaint);
-
-            // Crisp luminous AGSL SDF specular rim
-            float inset = dpF(ctx, 0.8f);
-            rf.inset(inset, inset);
-            float innerR = Math.max(0f, r - inset);
-            if (!CouiLiquidGlassShader.drawSpecularGlassRim(canvas, rf, innerR, isDark, dpF(ctx, 1.3f))) {
-                borderPaint.setStrokeWidth(dpF(ctx, 1.15f));
-                borderPaint.setShader(cachedRim);
-                canvas.drawRoundRect(rf, innerR, innerR, borderPaint);
-            }
+            borderPaint.setStrokeWidth(1.0f);
+            borderPaint.setColor(isDark ? 0x1FFFFFFF : 0x14000000);
+            canvas.drawRoundRect(rf, Math.max(0f, r - 0.5f), Math.max(0f, r - 0.5f), borderPaint);
         }
 
         @Override public void setAlpha(int alpha) {}
@@ -3139,7 +3073,7 @@ public final class CouiBrowserUiEnhancer {
         final int iconPx = dp(ctx, 28);
         final int iconTop = circleTop + (circlePx - iconPx) / 2;
         final int titleTop = circleTop + circlePx + dp(ctx, 10);
-        final String circleTag = "coui_ntp_glass_circle_v3_" + (isDark ? "d" : "l");
+        final String circleTag = "coui_ntp_matte_circle_v4_" + (isDark ? "d" : "l");
 
         View iconBg = tile.findViewById(ID_NTP_TILE_ICON_BG);
         if (iconBg != null) {
@@ -3172,10 +3106,10 @@ public final class CouiBrowserUiEnhancer {
                 if (iconBg instanceof ImageView) {
                     ((ImageView) iconBg).setImageDrawable(null);
                 }
-                iconBg.setElevation(dpF(ctx, 10f));
+                iconBg.setElevation(dpF(ctx, 6f));
                 if (Build.VERSION.SDK_INT >= 28) {
-                    iconBg.setOutlineSpotShadowColor(isDark ? 0x52000000 : 0x30000000);
-                    iconBg.setOutlineAmbientShadowColor(isDark ? 0x2E000000 : 0x1A000000);
+                    iconBg.setOutlineSpotShadowColor(isDark ? 0x48000000 : 0x1E000000);
+                    iconBg.setOutlineAmbientShadowColor(isDark ? 0x24000000 : 0x0C000000);
                 }
                 iconBg.setOutlineProvider(new ViewOutlineProvider() {
                     @Override
