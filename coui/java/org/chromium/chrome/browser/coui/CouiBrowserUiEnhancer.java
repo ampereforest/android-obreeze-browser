@@ -12865,9 +12865,11 @@ public final class CouiBrowserUiEnhancer {
         private float expandVel = 0f;
         private float expandTarget = 0f;
 
-        // Subtle fluid liquid-detachment specular neck strictly during mid-emergence
-        private final Path tetherPath = new Path();
-        private final Paint tetherPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        // Outside-only diffused COUI drop shadow (1:1 with CouiLiquidGlassNavBar.dispatchDraw via clipOutPath)
+        private final Paint extShadowPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Path extShadowClip = new Path();
+        private final RectF extShadowRect = new RectF();
+        private final BlurMaskFilter extShadowBlur;
         private final int[] tmpLoc = new int[2];
 
         private final Choreographer.FrameCallback springTick = new Choreographer.FrameCallback() {
@@ -12948,6 +12950,7 @@ public final class CouiBrowserUiEnhancer {
             this.bandTouchSlop = Math.max(dp(activity, 8), ViewConfiguration.get(activity).getScaledTouchSlop());
             this.expandedWidthPx = this.circleSizePx;
             this.travelPx = dpF(activity, 58f + 14f);
+            this.extShadowBlur = new BlurMaskFilter(dpF(activity, 10f), BlurMaskFilter.Blur.NORMAL);
 
             setVisibility(View.GONE);
             setClickable(true);
@@ -12965,7 +12968,16 @@ public final class CouiBrowserUiEnhancer {
             addView(circleView, clp);
 
             if (blurController != null) {
-                blurController.setSlot(SurfaceViewBlurController.SLOT_EXTENSION, circleView, 0f, 10);
+                // Match CouiLiquidGlassNavBar's exact COUI frosted blur radius (20dp) + 0px corner-bleed capsule clip
+                blurController.setSlot(SurfaceViewBlurController.SLOT_EXTENSION, circleView, 0f, 20);
+                circleView.addOnLayoutChangeListener(new OnLayoutChangeListener() {
+                    @Override
+                    public void onLayoutChange(View v, int l, int t, int r, int b, int ol, int ot, int orr, int ob) {
+                        if (l != ol || t != ot || r != orr || b != ob) {
+                            blurController.update();
+                        }
+                    }
+                });
             }
         }
 
@@ -13016,44 +13028,33 @@ public final class CouiBrowserUiEnhancer {
 
         @Override
         protected void dispatchDraw(Canvas canvas) {
-            if (circleView != null && circleView.getVisibility() == View.VISIBLE && circleView.getAlpha() > 0.02f) {
+            // Draw soft outside-only COUI diffuse drop shadow strictly OUTSIDE the frosted extension circle/capsule
+            // via canvas.clipOutPath() — 1:1 with CouiLiquidGlassNavBar.dispatchDraw (zero HWUI white-box bleed!).
+            if (circleView != null && circleView.getVisibility() == View.VISIBLE && circleView.getAlpha() > 0.05f) {
                 int cw = circleView.getWidth();
                 int ch = circleView.getHeight();
                 if (cw > 0 && ch > 0) {
                     float cl = circleView.getLeft() + circleView.getTranslationX();
                     float ct = circleView.getTop() + circleView.getTranslationY();
-                    float cx = cl + cw - circleSizePx * 0.5f;
-                    float cy = ct + ch * 0.5f;
-                    float sy = circleView.getScaleY();
-                    float r = circleSizePx * 0.5f;
-                    float visAlpha = circleView.getAlpha();
-
-                    // Subtle liquid-glass surface-tension tether strictly during mid-emergence (0.08..0.82),
-                    // vanishing cleanly to 0 once the floating circle detaches into its resting position.
-                    // Shadow is handled 1:1 with AccessoryCircleView & CenterCapsuleView via native HWUI elevation!
-                    if (revealPos > 0.08f && revealPos < 0.82f && expandPos < 0.05f) {
-                        float phase = (revealPos - 0.08f) / 0.74f; // 0..1
-                        float neckAlpha = (float) Math.sin(Math.PI * phase) * 0.34f * visAlpha;
-                        if (neckAlpha > 0.01f) {
-                            float originCy = circleView.getTop() + ch * 0.5f + travelPx;
-                            float topY = cy + r * sy * 0.62f;
-                            float botY = originCy - r * 0.62f;
-                            if (botY > topY + 2f) {
-                                float midY = (topY + botY) * 0.5f;
-                                float endHalfW = r * (0.48f - 0.18f * phase);
-                                float waistHalfW = r * Math.max(0.06f, 0.28f * (1f - phase));
-                                tetherPath.rewind();
-                                tetherPath.moveTo(cx - endHalfW, topY);
-                                tetherPath.quadTo(cx - waistHalfW, midY, cx - endHalfW, botY);
-                                tetherPath.lineTo(cx + endHalfW, botY);
-                                tetherPath.quadTo(cx + waistHalfW, midY, cx + endHalfW, topY);
-                                tetherPath.close();
-                                tetherPaint.setColor(isDark
-                                        ? Color.argb(Math.round(255 * neckAlpha), 220, 226, 240)
-                                        : Color.argb(Math.round(255 * neckAlpha), 255, 255, 255));
-                                canvas.drawPath(tetherPath, tetherPaint);
-                            }
+                    float cr = Math.min(cw, ch) * 0.5f;
+                    int baseA = isDark ? 0x42 : 0x18;
+                    int a = Math.max(0, Math.min(255, Math.round(baseA * circleView.getAlpha())));
+                    if (a > 0) {
+                        int save = canvas.save();
+                        float sx = circleView.getScaleX();
+                        float sy = circleView.getScaleY();
+                        if (sx != 1f || sy != 1f) {
+                            canvas.scale(sx, sy, cl + circleView.getPivotX(), ct + circleView.getPivotY());
                         }
+                        extShadowClip.rewind();
+                        extShadowRect.set(cl, ct, cl + cw, ct + ch);
+                        extShadowClip.addRoundRect(extShadowRect, cr, cr, Path.Direction.CW);
+                        canvas.clipOutPath(extShadowClip);
+                        extShadowPaint.setColor(Color.argb(a, 0, 0, 0));
+                        extShadowPaint.setMaskFilter(extShadowBlur);
+                        extShadowRect.offset(0f, dpF(activity, 3.5f));
+                        canvas.drawRoundRect(extShadowRect, cr, cr, extShadowPaint);
+                        canvas.restoreToCount(save);
                     }
                 }
             }
@@ -13474,13 +13475,13 @@ public final class CouiBrowserUiEnhancer {
         }
 
         /**
-         * Detached 58dp Liquid Glass Floating Extension Circle -> Morphing Unified Extension Pill.
-         * Matches AccessoryCircleView & CenterCapsuleView 1:1 in elevation shadow, SurfaceControl/RenderNode
-         * vibrant frosted blur, sheen, hairline contour, and luminous specular rim.
+         * Detached 58dp COUI ColorOS 17 Frosted Extension Circle -> Morphing Unified Extension Capsule.
+         * Matches AccessoryCircleView & CenterCapsuleView 1:1: hardware SurfaceControl/RenderNode frosted blur
+         * (0 px corner bleed), clean translucent neutral COUI glaze, crisp 1px hairline border, and outside-only
+         * diffused drop shadow (zero HWUI elevation seam, zero thick Liquid Glass rims/bevels/sheen).
          */
         private final class ExtensionQuickCircleView extends View {
             private final Paint surfacePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-            private final Paint sheenPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
             private final Paint borderPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
             private final Paint spotlightPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
             private final Paint pressPillPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -13492,10 +13493,6 @@ public final class CouiBrowserUiEnhancer {
             private final RectF pillRect = new RectF();
             private final RectF iconDst = new RectF();
             private final RectF slotHighlight = new RectF();
-            private LinearGradient cachedSheen;
-            private LinearGradient cachedRim;
-            private int cachedW = -1, cachedH = -1;
-            private boolean cachedDark = false;
             private float hoverProgress = 0f;
             private float expandProgress = 0f;
             private float touchX = -1f, touchY = -1f;
@@ -13510,12 +13507,9 @@ public final class CouiBrowserUiEnhancer {
                 super(ctx);
                 this.touchSlop = ViewConfiguration.get(ctx).getScaledTouchSlop();
                 setBackground(null);
-                // Exact 1:1 native HWUI elevation shadow matching AccessoryCircleView & CenterCapsuleView
-                setElevation(dpF(ctx, 12f));
-                if (Build.VERSION.SDK_INT >= 28) {
-                    setOutlineSpotShadowColor(0x38000000);
-                    setOutlineAmbientShadowColor(0x20000000);
-                }
+                // Zero HWUI elevation shadow: CouiExtensionQuickOverlay.dispatchDraw renders outside-only shadow
+                // via clipOutPath — 1:1 with AccessoryCircleView & CenterCapsuleView (zero inner white-box bleed!).
+                setElevation(0f);
                 setOutlineProvider(new ViewOutlineProvider() {
                     @Override
                     public void getOutline(View view, Outline outline) {
@@ -13523,12 +13517,13 @@ public final class CouiBrowserUiEnhancer {
                         int h = view.getHeight();
                         if (w > 0 && h > 0) {
                             outline.setRoundRect(0, 0, w, h, Math.min(w, h) * 0.5f);
-                            outline.setAlpha(1.0f);
+                            outline.setAlpha(0f);
                         }
                     }
                 });
-                setClipToOutline(false);
+                setClipToOutline(true);
                 borderPaint.setStyle(Paint.Style.STROKE);
+                borderPaint.setStrokeWidth(1.0f);
                 dividerPaint.setStyle(Paint.Style.STROKE);
                 dividerPaint.setStrokeCap(Paint.Cap.ROUND);
                 iconFillPaint.setStyle(Paint.Style.FILL);
@@ -13601,81 +13596,35 @@ public final class CouiBrowserUiEnhancer {
                 if (w <= 0 || h <= 0) return;
 
                 float radius = Math.min(w, h) * 0.5f;
-                pillRect.set(0.75f, 0.75f, w - 0.75f, h - 0.75f);
+                pillRect.set(0.5f, 0.5f, w - 0.5f, h - 0.5f);
 
-                // 1. Real 120fps hardware Liquid Glass blur (SurfaceControl OplusBlurParam over webpages,
-                //    or vibrant RenderNode backdrop blur over NTP & Tab Switcher — 1:1 with bottom bar!)
+                // 1. Hardware-accelerated native COUI frosted blur (RenderNode Gaussian over NTP/TabSwitcher,
+                //    SurfaceControl Kawase over webpages) + clean translucent neutral COUI glaze (1:1 with bottom bar!)
                 boolean viewBlur = (navBar != null && navBar.drawViewBackdropBlur(canvas, this, pillRect, radius));
                 boolean realBlur = viewBlur || ((navBar == null || !navBar.isInViewBackdropMode())
                         && blurController != null && blurController.isBlurActive());
-                float hov = Math.min(1f, hoverProgress);
                 if (realBlur) {
-                    if (isDark) {
-                        int a = Math.round(0x64 + 0x18 * hov);
-                        surfacePaint.setColor(Color.argb(a, 0x1C, 0x1C, 0x20));
-                    } else {
-                        int a = Math.round(0x56 + 0x1E * hov);
-                        surfacePaint.setColor(Color.argb(a, 0xFF, 0xFF, 0xFF));
-                    }
+                    surfacePaint.setColor(isDark ? 0xB8202024 : 0xB8FFFFFF);
                 } else {
-                    surfacePaint.setColor(isDark ? 0xD81E1E20 : 0xEBF8F9FB);
+                    surfacePaint.setColor(isDark ? 0xF2242426 : 0xF2FFFFFF);
                 }
                 canvas.drawRoundRect(pillRect, radius, radius, surfacePaint);
 
-                if (w != cachedW || h != cachedH || isDark != cachedDark) {
-                    cachedW = w;
-                    cachedH = h;
-                    cachedDark = isDark;
-                    cachedSheen = new LinearGradient(
-                            0, 0, w * 0.48f, h,
-                            isDark
-                                    ? new int[]{0x2CFFFFFF, 0x08FFFFFF, 0x10000000}
-                                    : new int[]{0x66FFFFFF, 0x1AFFFFFF, 0x16FFFFFF},
-                            new float[]{0f, 0.52f, 1f},
-                            Shader.TileMode.CLAMP
-                    );
-                    cachedRim = new LinearGradient(
-                            0, 0, w, h,
-                            isDark
-                                    ? new int[]{0x84FFFFFF, 0x26FFFFFF, 0x58FFFFFF}
-                                    : new int[]{0xFFFFFFFF, 0x62FFFFFF, 0xF2FFFFFF},
-                            new float[]{0f, 0.5f, 1f},
-                            Shader.TileMode.CLAMP
-                    );
-                }
-                sheenPaint.setShader(cachedSheen);
-                canvas.drawRoundRect(pillRect, radius, radius, sheenPaint);
-
-                // 2. Magnetic hover / press specular Liquid Glass spotlight
+                // 2. Subtle flat COUI hover state tint during upward swipe-hover (zero specular Liquid Glass spotlight)
+                float hov = Math.min(1f, hoverProgress);
                 if (hov > 0.01f) {
-                    float sx = (touchX >= 0f) ? touchX : (w - circleSizePx * 0.5f);
-                    float sy = (touchY >= 0f) ? touchY : (h * 0.42f);
-                    float spotR = dpF(getContext(), 44f);
-                    int spotCol = Color.argb(Math.round((isDark ? 72 : 68) * hov), 255, 255, 255);
-                    RadialGradient rg = new RadialGradient(
-                            sx, sy, spotR,
-                            new int[]{spotCol, 0x00FFFFFF},
-                            new float[]{0f, 1f},
-                            Shader.TileMode.CLAMP
-                    );
-                    spotlightPaint.setShader(rg);
+                    spotlightPaint.setShader(null);
+                    int ha = Math.round((isDark ? 0x14 : 0x0A) * hov);
+                    spotlightPaint.setColor(isDark ? Color.argb(ha, 255, 255, 255) : Color.argb(ha, 0, 0, 0));
                     canvas.drawRoundRect(pillRect, radius, radius, spotlightPaint);
                 }
 
-                // 3. Outer subtle hairline contour + crisp luminous specular rim (matches bottom bar 1:1)
+                // 3. Clean 1px COUI hairline contour (1:1 with AccessoryCircleView & CenterCapsuleView —
+                //    zero thick glossy Liquid Glass bevel, zero diagonal sheen, zero corner blur bleed)
                 borderPaint.setShader(null);
-                borderPaint.setStrokeWidth(dpF(getContext(), 0.6f));
-                borderPaint.setColor(isDark ? 0x28FFFFFF : 0x14000000);
-                canvas.drawRoundRect(pillRect, radius, radius, borderPaint);
-
-                pillRect.inset(dpF(getContext(), 0.8f), dpF(getContext(), 0.8f));
-                if (!CouiLiquidGlassShader.drawSpecularGlassRim(
-                        canvas, pillRect, radius - dpF(getContext(), 0.8f), isDark, dpF(getContext(), 1.30f + 0.30f * hov))) {
-                    borderPaint.setStrokeWidth(dpF(getContext(), 1.15f + 0.30f * hov));
-                    borderPaint.setShader(cachedRim);
-                    canvas.drawRoundRect(pillRect, radius - dpF(getContext(), 0.8f),
-                            radius - dpF(getContext(), 0.8f), borderPaint);
-                }
+                borderPaint.setStrokeWidth(1.0f);
+                borderPaint.setColor(isDark ? 0x22FFFFFF : 0x18000000);
+                canvas.drawRoundRect(pillRect, radius - 0.5f, radius - 0.5f, borderPaint);
 
                 // 4. Expanded extension strip (real dynamic extension icons + hairline divider)
                 float exp = Math.max(0f, Math.min(1f, expandProgress));
