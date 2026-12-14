@@ -2926,10 +2926,381 @@ public final class CouiBrowserUiEnhancer {
                 }
             }
         }
+        // 5. Homescreen Magic Stack cards ("Safety Check" + siblings): restyle to authentic COUI ColorOS 17
+        //    neutral surface (#FFFFFF Light / #1C1C1E Dark + 1px hairline + 24dp squircle), Microsoft Fluent
+        //    shield-checkmark-24-regular icon inside neutral rounded tile, and COUI neutral capsule CTA button.
+        styleNtpMagicStackCards(activity, ntpContent != null ? ntpContent : root, isDark, hasWallpaper);
+
         boolean ntpVisible = (ntpContent != null && ntpContent.isShown())
                 || (ntpScroll != null && ntpScroll.isShown())
                 || (feedRv != null && feedRv.isShown());
         return hasWallpaper && ntpVisible;
+    }
+
+    private static volatile int sIdHomeModulesRv = 0;
+    private static volatile int sIdMsHeader = 0;
+    private static volatile int sIdMsIcon = 0;
+    private static volatile int sIdMsTitle = 0;
+    private static volatile int sIdMsSummary = 0;
+    private static volatile int sIdMsButton = 0;
+    private static volatile Method sRoundedImgSetFillColor = null;
+    private static volatile boolean sRoundedImgReflectDone = false;
+
+    private static void ensureMagicStackIds(Context ctx) {
+        if (sIdHomeModulesRv != 0 || ctx == null) return;
+        String pkg = ctx.getPackageName();
+        android.content.res.Resources res = ctx.getResources();
+        sIdHomeModulesRv = res.getIdentifier("home_modules_recycler_view", "id", pkg);
+        sIdMsHeader = res.getIdentifier("header", "id", pkg);
+        sIdMsIcon = res.getIdentifier("icon", "id", pkg);
+        sIdMsTitle = res.getIdentifier("title", "id", pkg);
+        sIdMsSummary = res.getIdentifier("summary", "id", pkg);
+        sIdMsButton = res.getIdentifier("button", "id", pkg);
+    }
+
+    private static ViewGroup findHomeModulesRecyclerView(View scope) {
+        if (scope == null) return null;
+        if (sIdHomeModulesRv != 0) {
+            View v = scope.findViewById(sIdHomeModulesRv);
+            if (v instanceof ViewGroup) return (ViewGroup) v;
+        }
+        if (scope instanceof ViewGroup) {
+            if (scope.getClass().getName().endsWith("HomeModulesRecyclerView")) {
+                return (ViewGroup) scope;
+            }
+            ViewGroup vg = (ViewGroup) scope;
+            for (int i = 0; i < vg.getChildCount(); i++) {
+                ViewGroup found = findHomeModulesRecyclerView(vg.getChildAt(i));
+                if (found != null) return found;
+            }
+        }
+        return null;
+    }
+
+    private static void styleNtpMagicStackCards(final Activity activity, View scope, final boolean isDark, final boolean hasWallpaper) {
+        if (activity == null || scope == null) return;
+        ensureMagicStackIds(activity);
+        final ViewGroup rv = findHomeModulesRecyclerView(scope);
+        if (rv == null) return;
+
+        if (rv.getBackground() != null) rv.setBackground(null);
+        rv.setClipToPadding(false);
+        rv.setClipChildren(false);
+        rv.setOverScrollMode(View.OVER_SCROLL_NEVER);
+
+        for (int i = 0; i < rv.getChildCount(); i++) {
+            styleMagicStackCard(activity, rv.getChildAt(i), isDark, hasWallpaper);
+        }
+
+        // Keep newly bound / recycled Magic Stack cards 100% COUI-styled on attach (zero polling!)
+        final String listenerTag = "coui_ms_hl_" + (isDark ? "d" : "l") + (hasWallpaper ? "w" : "s");
+        if (!listenerTag.equals(rv.getTag(0x52455332))) {
+            rv.setTag(0x52455332, listenerTag);
+            rv.setOnHierarchyChangeListener(new ViewGroup.OnHierarchyChangeListener() {
+                @Override
+                public void onChildViewAdded(View parent, final View child) {
+                    if (child == null) return;
+                    styleMagicStackCard(activity, child, isDark, hasWallpaper);
+                    child.post(new Runnable() {
+                        @Override
+                        public void run() {
+                            styleMagicStackCard(activity, child, isDark, hasWallpaper);
+                        }
+                    });
+                }
+                @Override
+                public void onChildViewRemoved(View parent, View child) {}
+            });
+        }
+    }
+
+    private static void clearRoundedCornerImageFill(ImageView iv) {
+        if (iv == null) return;
+        if (!sRoundedImgReflectDone) {
+            sRoundedImgReflectDone = true;
+            try {
+                Class<?> cur = iv.getClass();
+                while (cur != null && cur != ImageView.class) {
+                    for (Method m : cur.getDeclaredMethods()) {
+                        if ("setRoundedFillColor".equals(m.getName()) && m.getParameterTypes().length == 1
+                                && m.getParameterTypes()[0] == int.class) {
+                            m.setAccessible(true);
+                            sRoundedImgSetFillColor = m;
+                            break;
+                        }
+                    }
+                    if (sRoundedImgSetFillColor != null) break;
+                    cur = cur.getSuperclass();
+                }
+            } catch (Throwable ignored) {}
+        }
+        if (sRoundedImgSetFillColor != null && sRoundedImgSetFillColor.getDeclaringClass().isInstance(iv)) {
+            try {
+                sRoundedImgSetFillColor.invoke(iv, Integer.valueOf(Color.TRANSPARENT));
+            } catch (Throwable ignored) {}
+        }
+    }
+
+    private static void styleMagicStackCard(Activity activity, View card, boolean isDark, boolean hasWallpaper) {
+        if (card == null) return;
+        ensureMagicStackIds(activity);
+        String styleKey = "coui_ms_card_" + (isDark ? "d" : "l") + (hasWallpaper ? "w" : "s");
+
+        // 1. Card container: authentic COUI ColorOS 17 squircle surface (#FFFFFF / #1C1C1E + 1px hairline + 24dp radius)
+        card.setElevation(0f);
+        card.setBackgroundTintList(null);
+        if (!(card.getBackground() instanceof CouiMagicStackCardDrawable) || !styleKey.equals(card.getTag(0x52455333))) {
+            card.setBackground(new CouiMagicStackCardDrawable(activity, isDark, hasWallpaper));
+            final float cardRadiusPx = dpF(activity, 24f);
+            card.setOutlineProvider(new ViewOutlineProvider() {
+                @Override
+                public void getOutline(View view, Outline outline) {
+                    if (view.getWidth() > 0 && view.getHeight() > 0) {
+                        outline.setRoundRect(0, 0, view.getWidth(), view.getHeight(), cardRadiusPx);
+                    }
+                }
+            });
+            card.setClipToOutline(true);
+        }
+
+        String clsName = card.getClass().getName();
+        boolean isSafetyCard = clsName.contains("SafetyHub");
+
+        // 2. Eyebrow header ("Safety Check" / sibling module headers)
+        View headerV = (sIdMsHeader != 0) ? card.findViewById(sIdMsHeader) : null;
+        if (headerV instanceof TextView) {
+            TextView htv = (TextView) headerV;
+            CharSequence ht = htv.getText();
+            if (ht != null && ht.toString().toLowerCase(java.util.Locale.US).contains("safety")) {
+                isSafetyCard = true;
+            }
+            htv.setTextColor(isDark ? 0xFF8E8E93 : 0xFF7F7F7F);
+            htv.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+            htv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
+        }
+
+        // 3. Title & Summary hierarchy
+        View titleV = (sIdMsTitle != 0) ? card.findViewById(sIdMsTitle) : null;
+        if (titleV instanceof TextView) {
+            TextView ttv = (TextView) titleV;
+            CharSequence tt = ttv.getText();
+            if (tt != null && (tt.toString().toLowerCase(java.util.Locale.US).contains("safe browsing")
+                    || tt.toString().toLowerCase(java.util.Locale.US).contains("safety")
+                    || tt.toString().toLowerCase(java.util.Locale.US).contains("password"))) {
+                isSafetyCard = true;
+            }
+            ttv.setTextColor(isDark ? 0xF5FFFFFF : 0xFF191919);
+            ttv.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+            ttv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 17.5f);
+        }
+        View summaryV = (sIdMsSummary != 0) ? card.findViewById(sIdMsSummary) : null;
+        if (summaryV instanceof TextView) {
+            TextView stv = (TextView) summaryV;
+            stv.setTextColor(isDark ? 0xFF98989D : 0xFF7F7F7F);
+            stv.setSingleLine(false);
+            stv.setMaxLines(2);
+            stv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
+        }
+
+        // 4. Shield / module icon tile: replace stock Chrome Material blue box + blue outline shield with
+        //    COUI neutral rounded tile (#F0F1F3 Light / #2C2C2E Dark) + Microsoft Fluent shield-checkmark-24-regular
+        View iconV = (sIdMsIcon != 0) ? card.findViewById(sIdMsIcon) : null;
+        if (iconV instanceof ImageView) {
+            ImageView iv = (ImageView) iconV;
+            if (isSafetyCard) {
+                clearRoundedCornerImageFill(iv);
+                iv.setBackgroundTintList(null);
+                iv.setImageTintList(null);
+                iv.clearColorFilter();
+                iv.setBackground(new CouiMagicStackIconTileDrawable(activity, isDark));
+                iv.setPadding(0, 0, 0, 0);
+                iv.setScaleType(ImageView.ScaleType.CENTER);
+                int iconColor = isDark ? 0xF2FFFFFF : 0xFF191919;
+                iv.setImageDrawable(new FluentIcons.FluentDrawable(activity, FluentIcons.SHIELD_CHECKMARK, 28f, iconColor));
+            } else {
+                // On sibling Magic Stack cards, strip Material light-blue tint boxes cleanly while keeping favicons/thumbs
+                ColorStateList bgTint = iv.getBackgroundTintList();
+                if (bgTint != null) {
+                    int c = bgTint.getDefaultColor();
+                    if (Color.blue(c) > Color.red(c) + 8) {
+                        clearRoundedCornerImageFill(iv);
+                        iv.setBackgroundTintList(null);
+                        iv.setBackground(new CouiMagicStackIconTileDrawable(activity, isDark));
+                    }
+                }
+                ColorStateList imgTint = iv.getImageTintList();
+                if (imgTint != null) {
+                    int c = imgTint.getDefaultColor();
+                    if (Color.blue(c) > Color.red(c) + 20) {
+                        iv.setImageTintList(ColorStateList.valueOf(isDark ? 0xF2FFFFFF : 0xFF191919));
+                    }
+                }
+            }
+        }
+
+        // 5. CTA button ("Go to settings" and any sibling card buttons): restyle from Chrome Material blue
+        //    to authentic COUI neutral capsule button (0 Material blue, full height/2f capsule, crisp press state)
+        if (card instanceof ViewGroup) {
+            styleMagicStackButtonsRecursive(activity, (ViewGroup) card, isDark);
+        }
+        card.setTag(0x52455333, styleKey);
+    }
+
+    private static void styleMagicStackButtonsRecursive(Activity activity, ViewGroup vg, boolean isDark) {
+        for (int i = 0; i < vg.getChildCount(); i++) {
+            View c = vg.getChildAt(i);
+            if (c instanceof Button) {
+                Button btn = (Button) c;
+                btn.setBackgroundTintList(null);
+                btn.setStateListAnimator(null);
+                btn.setElevation(0f);
+                btn.setAllCaps(false);
+                btn.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+                btn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14.5f);
+                btn.setTextColor(isDark ? 0xF5FFFFFF : 0xFF191919);
+                btn.setBackground(new CouiMagicStackCapsuleButtonDrawable(activity, isDark));
+                int ph = dp(activity, 22);
+                int pv = dp(activity, 10);
+                btn.setPadding(ph, pv, ph, pv);
+                btn.setMinHeight(dp(activity, 42));
+                btn.setMinimumHeight(dp(activity, 42));
+            } else if (c instanceof ViewGroup) {
+                styleMagicStackButtonsRecursive(activity, (ViewGroup) c, isDark);
+            }
+        }
+    }
+
+    /** Authentic ColorOS 17 COUI 24dp squircle card surface for Homescreen Magic Stack modules. */
+    private static final class CouiMagicStackCardDrawable extends Drawable {
+        private final float radiusPx;
+        private final boolean isDark;
+        private final boolean hasWallpaper;
+        private final Paint fillPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint borderPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final RectF rf = new RectF();
+
+        CouiMagicStackCardDrawable(Context ctx, boolean isDark, boolean hasWallpaper) {
+            this.radiusPx = dpF(ctx, 24f);
+            this.isDark = isDark;
+            this.hasWallpaper = hasWallpaper;
+            fillPaint.setStyle(Paint.Style.FILL);
+            borderPaint.setStyle(Paint.Style.STROKE);
+            borderPaint.setStrokeWidth(1.0f);
+        }
+
+        @Override
+        public void draw(Canvas canvas) {
+            Rect b = getBounds();
+            if (b.width() <= 0 || b.height() <= 0) return;
+            rf.set(b.left + 0.5f, b.top + 0.5f, b.right - 0.5f, b.bottom - 0.5f);
+            int fill = hasWallpaper
+                    ? (isDark ? 0xCC1C1C1E : 0xE6FFFFFF)
+                    : (isDark ? 0xFF1C1C1E : 0xFFFFFFFF);
+            fillPaint.setColor(fill);
+            canvas.drawRoundRect(rf, radiusPx, radiusPx, fillPaint);
+            borderPaint.setColor(isDark ? 0x22FFFFFF : 0x14000000);
+            canvas.drawRoundRect(rf, Math.max(0f, radiusPx - 0.5f), Math.max(0f, radiusPx - 0.5f), borderPaint);
+        }
+
+        @Override public void setAlpha(int alpha) {}
+        @Override public void setColorFilter(ColorFilter cf) {}
+        @Override public int getOpacity() { return PixelFormat.TRANSLUCENT; }
+    }
+
+    /** Authentic ColorOS 17 neutral rounded icon tile (#F0F1F3 Light / #2C2C2E Dark + 1px hairline). */
+    private static final class CouiMagicStackIconTileDrawable extends Drawable {
+        private final float radiusPx;
+        private final boolean isDark;
+        private final Paint fillPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint borderPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final RectF rf = new RectF();
+
+        CouiMagicStackIconTileDrawable(Context ctx, boolean isDark) {
+            this.radiusPx = dpF(ctx, 16f);
+            this.isDark = isDark;
+            fillPaint.setStyle(Paint.Style.FILL);
+            borderPaint.setStyle(Paint.Style.STROKE);
+            borderPaint.setStrokeWidth(1.0f);
+        }
+
+        @Override
+        public void draw(Canvas canvas) {
+            Rect b = getBounds();
+            if (b.width() <= 0 || b.height() <= 0) return;
+            rf.set(b.left + 0.5f, b.top + 0.5f, b.right - 0.5f, b.bottom - 0.5f);
+            fillPaint.setColor(isDark ? 0xFF2C2C2E : 0xFFF0F1F3);
+            canvas.drawRoundRect(rf, radiusPx, radiusPx, fillPaint);
+            borderPaint.setColor(isDark ? 0x1AFFFFFF : 0x10000000);
+            canvas.drawRoundRect(rf, Math.max(0f, radiusPx - 0.5f), Math.max(0f, radiusPx - 0.5f), borderPaint);
+        }
+
+        @Override public void setAlpha(int alpha) {}
+        @Override public void setColorFilter(ColorFilter cf) {}
+        @Override public int getOpacity() { return PixelFormat.TRANSLUCENT; }
+    }
+
+    /** Authentic ColorOS 17 neutral capsule CTA button (zero Material blue, exact height/2f pill + press tint). */
+    private static final class CouiMagicStackCapsuleButtonDrawable extends Drawable {
+        private final boolean isDark;
+        private final Paint fillPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint borderPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final RectF rf = new RectF();
+        private boolean pressed = false;
+
+        CouiMagicStackCapsuleButtonDrawable(Context ctx, boolean isDark) {
+            this.isDark = isDark;
+            fillPaint.setStyle(Paint.Style.FILL);
+            borderPaint.setStyle(Paint.Style.STROKE);
+            borderPaint.setStrokeWidth(1.0f);
+        }
+
+        @Override
+        public boolean isStateful() {
+            return true;
+        }
+
+        @Override
+        protected boolean onStateChange(int[] state) {
+            boolean now = false;
+            if (state != null) {
+                for (int s : state) {
+                    if (s == android.R.attr.state_pressed) {
+                        now = true;
+                        break;
+                    }
+                }
+            }
+            if (now != pressed) {
+                pressed = now;
+                invalidateSelf();
+                return true;
+            }
+            return false;
+        }
+
+        @Override
+        public void draw(Canvas canvas) {
+            Rect b = getBounds();
+            int w = b.width();
+            int h = b.height();
+            if (w <= 0 || h <= 0) return;
+            float r = h * 0.5f;
+            rf.set(b.left + 0.5f, b.top + 0.5f, b.right - 0.5f, b.bottom - 0.5f);
+            int fill;
+            if (isDark) {
+                fill = pressed ? 0xFF3A3A3C : 0xFF2C2C2E;
+            } else {
+                fill = pressed ? 0xFFE2E4E8 : 0xFFF0F1F3;
+            }
+            fillPaint.setColor(fill);
+            canvas.drawRoundRect(rf, r, r, fillPaint);
+            borderPaint.setColor(isDark ? 0x22FFFFFF : 0x14000000);
+            canvas.drawRoundRect(rf, Math.max(0f, r - 0.5f), Math.max(0f, r - 0.5f), borderPaint);
+        }
+
+        @Override public void setAlpha(int alpha) {}
+        @Override public void setColorFilter(ColorFilter cf) {}
+        @Override public int getOpacity() { return PixelFormat.TRANSLUCENT; }
     }
 
     /**
@@ -8474,6 +8845,7 @@ public final class CouiBrowserUiEnhancer {
         private static final Method M_SET_BLUR_RADIUS_PARAMS;
         private static final Method M_SET_COLOR_TRANSFORM;
         private static final Method M_SET_CORNER_RADIUS;
+        private static final Method M_SET_CORNER_RADIUS_EXT;
         static final boolean HIDDEN_API_AVAILABLE;
 
         // Clean neutral COUI frosted saturation (1.14x light / 1.16x dark) with subtle brightness balance
@@ -8537,6 +8909,7 @@ public final class CouiBrowserUiEnhancer {
             Method mBlurParams = null;
             Method mColorTx = null;
             Method mCorner = null;
+            Method mCornerExt = null;
             try {
                 mEffect = SurfaceControl.Builder.class.getDeclaredMethod("setEffectLayer");
                 mEffect.setAccessible(true);
@@ -8567,14 +8940,23 @@ public final class CouiBrowserUiEnhancer {
             } catch (Throwable t) {
                 Log.w(TAG, "SurfaceControl.Transaction.setCornerRadius unavailable: " + t);
             }
+            try {
+                // ColorOS 17 public whitelist API: bypasses OplusTransactionExt default weight=1.7f squircle
+                // so capsule/circle SurfaceControl blur layers clip to a true 0.0f-weight mathematical circle!
+                mCornerExt = SurfaceControl.Transaction.class.getDeclaredMethod(
+                        "setCornerRadiusExt", SurfaceControl.class, float.class, float.class);
+                mCornerExt.setAccessible(true);
+            } catch (Throwable ignored) {}
             M_SET_EFFECT_LAYER = mEffect;
             M_SET_BLUR_RADIUS = mBlur;
             M_SET_BLUR_RADIUS_PARAMS = mBlurParams;
             M_SET_COLOR_TRANSFORM = mColorTx;
             M_SET_CORNER_RADIUS = mCorner;
+            M_SET_CORNER_RADIUS_EXT = mCornerExt;
             HIDDEN_API_AVAILABLE = (mEffect != null && mBlur != null && mCorner != null);
             Log.i(TAG, "SurfaceViewBlurController hiddenApi=" + HIDDEN_API_AVAILABLE
                     + " oplusBlurParam=" + (mBlurParams != null)
+                    + " cornerRadiusExt=" + (mCornerExt != null)
                     + " colorTransform=" + (mColorTx != null));
         }
 
@@ -8913,7 +9295,15 @@ public final class CouiBrowserUiEnhancer {
                         if (tx == null) tx = new SurfaceControl.Transaction();
                         tx.setCrop(sl.child, tmpCrop);
                         tx.setLayer(sl.child, 2 + slot);
-                        M_SET_CORNER_RADIUS.invoke(tx, sl.child, scaledCorner);
+                        // On ColorOS 17, standard setCornerRadius(sc, r) injects default smoothCornerWeight=1.7f
+                        // (G2 squircle), protruding ~11px outside circular height/2f capsule corners!
+                        // Use setCornerRadiusExt(sc, r, 0.0f) on circular/capsule slots so SurfaceFlinger clips
+                        // to a true mathematical circle (weight=0.0f) matching drawRoundRect with 0 px bleed!
+                        if (isCapsuleSlot && M_SET_CORNER_RADIUS_EXT != null) {
+                            M_SET_CORNER_RADIUS_EXT.invoke(tx, sl.child, scaledCorner, 0.0f);
+                        } else {
+                            M_SET_CORNER_RADIUS.invoke(tx, sl.child, scaledCorner);
+                        }
                         boolean appliedCustomized = false;
                         // IMPORTANT (Sprint 17 §5.1): OplusBlurParams's smooth-corner Kawase shader caps large
                         // circular corner radii into rounded-square bounds + paints mBlendColor across the corners,
