@@ -1,17 +1,26 @@
 import java.io.File;
+import java.util.Collections;
 import java.util.HashSet;
 import java.util.Set;
 import org.jf.dexlib2.DexFileFactory;
 import org.jf.dexlib2.Opcodes;
 import org.jf.dexlib2.dexbacked.DexBackedDexFile;
 import org.jf.dexlib2.iface.ClassDef;
+import org.jf.dexlib2.iface.MethodImplementation;
+import org.jf.dexlib2.iface.debug.DebugItem;
+import org.jf.dexlib2.rewriter.DexRewriter;
+import org.jf.dexlib2.rewriter.MethodImplementationRewriter;
+import org.jf.dexlib2.rewriter.Rewriter;
+import org.jf.dexlib2.rewriter.RewriterModule;
+import org.jf.dexlib2.rewriter.Rewriters;
 import org.jf.dexlib2.writer.io.FileDataStore;
 import org.jf.dexlib2.writer.pool.DexPool;
 
 /**
  * Surgical DEX class stripper using dexlib2:
- * Removes classes present in exclude.dex from base.dex and writes out.dex in ~1s
- * so patched classes can live cleanly in classes3.dex without ever exceeding the 65535 method_id limit.
+ * Removes classes present in exclude.dex from base.dex and strips synthetic R8 debug items
+ * (which otherwise trigger a dexlib2 DebugWriter line-delta explosion from ~10 MB -> 216 MB!)
+ * so classes*.dex stay compact (~13 MB total) and zero-copy mmap-able by ART at cold start.
  */
 public final class DexReplaceClasses {
     public static void main(String[] args) throws Exception {
@@ -28,6 +37,25 @@ public final class DexReplaceClasses {
             dropTypes.add(cd.getType());
         }
 
+        // Strip DebugItems during rewrite to avoid dexlib2's R8 synthetic line-number bloat
+        // (206+ MB of bogus DBG_ADVANCE_LINE opcodes in classes.dex).
+        DexRewriter stripDebug = new DexRewriter(new RewriterModule() {
+            @Override
+            public Rewriter<MethodImplementation> getMethodImplementationRewriter(Rewriters rewriters) {
+                return new MethodImplementationRewriter(rewriters) {
+                    @Override
+                    public MethodImplementation rewrite(MethodImplementation value) {
+                        return new RewrittenMethodImplementation(value) {
+                            @Override
+                            public Iterable<? extends DebugItem> getDebugItems() {
+                                return Collections.emptyList();
+                            }
+                        };
+                    }
+                };
+            }
+        });
+
         DexPool pool = new DexPool(base.getOpcodes());
         int removed = 0;
         int kept = 0;
@@ -35,7 +63,7 @@ public final class DexReplaceClasses {
             if (dropTypes.contains(cd.getType())) {
                 removed++;
             } else {
-                pool.internClass(cd);
+                pool.internClass(stripDebug.getClassDefRewriter().rewrite(cd));
                 kept++;
             }
         }
@@ -43,6 +71,7 @@ public final class DexReplaceClasses {
         File outFile = new File(args[2]);
         if (outFile.exists()) outFile.delete();
         pool.writeTo(new FileDataStore(outFile));
-        System.out.println("DexStripClasses: kept=" + kept + " moved_to_classes3=" + removed + " -> " + args[2]);
+        System.out.println("DexStripClasses: kept=" + kept + " moved_to_classes3=" + removed
+                + " out_bytes=" + outFile.length() + " -> " + args[2]);
     }
 }

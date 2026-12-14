@@ -1528,7 +1528,7 @@ def build_patched_base_dex(upstream_apk: Path, abi: str, cache_dir: Path):
     java_env = os.environ.copy()
     java_env["JAVA_TOOL_OPTIONS"] = "-Xmx2g -XX:+ExitOnOutOfMemoryError"
 
-    # Extract ONLY the 21 dex1 + 13 dex2 classes we patch
+    # Extract ONLY the hooked dex1 + dex2 classes we patch
     run([
         TOOLS_BIN / "baksmali", "d", "-j", "2",
         "--classes", ",".join(DEX1_HOOK_CLASSES),
@@ -1541,6 +1541,14 @@ def build_patched_base_dex(upstream_apk: Path, abi: str, cache_dir: Path):
     ], env=java_env)
 
     apply_all_159_smali_hooks(smali_work)
+
+    # Strip synthetic R8 .line directives from patched smali before reassembly
+    # (prevents smali/dexlib2 DBG_ADVANCE_LINE bloat in classes3.dex)
+    for sf in smali_work.rglob("*.smali"):
+        lines = sf.read_text(encoding="utf-8").splitlines(keepends=True)
+        stripped = [ln for ln in lines if not ln.lstrip().startswith((".line ", ".prologue"))]
+        if len(stripped) != len(lines):
+            sf.write_text("".join(stripped), encoding="utf-8")
 
     # Assemble ONLY the 34 patched classes (~0.5s!)
     run([TOOLS_BIN / "smali", "a", "-j", "2", "--api", "29", smali_work / "dex1", "-o", patch1_out], env=java_env)
@@ -1733,10 +1741,11 @@ def package_apk(abi: str, fast_java: bool = False, compress_level: int = 6):
             else:
                 zout.writestr(fn, data, compress_type=zipfile.ZIP_DEFLATED, compresslevel=compress_level)
 
-        # Write stripped classes.dex, classes2.dex, and merged classes3.dex (deflated!)
-        zout.writestr("classes.dex", dex1_path.read_bytes(), compress_type=zipfile.ZIP_DEFLATED, compresslevel=compress_level)
-        zout.writestr("classes2.dex", dex2_path.read_bytes(), compress_type=zipfile.ZIP_DEFLATED, compresslevel=compress_level)
-        zout.writestr("classes3.dex", dex3_path.read_bytes(), compress_type=zipfile.ZIP_DEFLATED, compresslevel=compress_level)
+        # Store classes*.dex uncompressed (ZIP_STORED) so ART zero-copy mmaps them on Android 9+
+        # (eliminates ~1.08s per-process DEX decompression stall on cold start for main + GPU/renderer procs).
+        zout.writestr("classes.dex", dex1_path.read_bytes(), compress_type=zipfile.ZIP_STORED)
+        zout.writestr("classes2.dex", dex2_path.read_bytes(), compress_type=zipfile.ZIP_STORED)
+        zout.writestr("classes3.dex", dex3_path.read_bytes(), compress_type=zipfile.ZIP_STORED)
 
         # Inject 16KB-aligned stripped Rust core + Rive C++ native libs (deflated with extractNativeLibs=true)
         zout.writestr(f"lib/{abi}/libobreeze_rust.so", rust_so.read_bytes(), compress_type=zipfile.ZIP_DEFLATED, compresslevel=compress_level)
