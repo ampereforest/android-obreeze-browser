@@ -78,7 +78,9 @@ public final class FluentIcons {
     public static final int SEND = 54;
     public static final int DELETE = 55;
     public static final int DISMISS_CIRCLE = 56;
-    public static final int COUNT = 57;
+    public static final int ARROW_DOWNLOAD = 57;
+    public static final int ARROW_SYNC = 58;
+    public static final int COUNT = 59;
 
     private static final Path[] CACHE = new Path[COUNT];
     private static final float[][] DATA = new float[COUNT][];
@@ -387,8 +389,20 @@ public final class FluentIcons {
             case SEND: return data_SEND();
             case DELETE: return data_DELETE();
             case DISMISS_CIRCLE: return data_DISMISS_CIRCLE();
+            case ARROW_DOWNLOAD: return data_ARROW_DOWNLOAD();
+            case ARROW_SYNC: return data_ARROW_SYNC();
             default: return new float[0];
         }
+    }
+
+    // fluent:arrow-download-24-regular
+    private static float[] data_ARROW_DOWNLOAD() {
+        return new float[]{0f, 18.250f, 20.500f, 2f, 18.664f, 20.500f, 19f, 20.836f, 19f, 21.250f, 2f, 19f, 21.664f, 18.664f, 22f, 18.250f, 22f, 1f, 5.250f, 22.005f, 2f, 4.836f, 22.005f, 4.500f, 21.669f, 4.500f, 21.255f, 2f, 4.500f, 20.841f, 4.836f, 20.505f, 5.250f, 20.505f, 3f, 0f, 11.648f, 2.014f, 1f, 11.750f, 2.007f, 2f, 12.125f, 2.007f, 12.442f, 2.284f, 12.493f, 2.655f, 1f, 12.500f, 2.757f, 1f, 12.499f, 16.442f, 1f, 16.221f, 12.722f, 2f, 16.483f, 12.459f, 16.898f, 12.428f, 17.197f, 12.649f, 1f, 17.282f, 12.722f, 2f, 17.544f, 12.985f, 17.575f, 13.400f, 17.354f, 13.698f, 1f, 17.281f, 13.782f, 1f, 12.284f, 18.779f, 2f, 12.022f, 19.042f, 11.607f, 19.073f, 11.308f, 18.852f, 1f, 11.223f, 18.779f, 1f, 6.220f, 13.783f, 2f, 5.941f, 13.506f, 5.923f, 13.060f, 6.180f, 12.762f, 2f, 6.437f, 12.463f, 6.880f, 12.414f, 7.196f, 12.649f, 1f, 7.280f, 12.721f, 1f, 10.999f, 16.435f, 1f, 11f, 2.756f, 2f, 11.000f, 2.381f, 11.277f, 2.064f, 11.648f, 2.013f, 1f, 11.750f, 2.006f, 3f};
+    }
+
+    // fluent:arrow-sync-24-regular
+    private static float[] data_ARROW_SYNC() {
+        return new float[]{0f, 16.250f, 5.180f, 2f, 15.999f, 5.509f, 16.063f, 5.980f, 16.392f, 6.231f, 2f, 18.751f, 8.028f, 19.779f, 11.080f, 18.986f, 13.938f, 2f, 18.193f, 16.795f, 15.741f, 18.882f, 12.793f, 19.207f, 1f, 13.470f, 18.530f, 2f, 13.748f, 18.252f, 13.765f, 17.807f, 13.508f, 17.509f, 2f, 13.252f, 17.211f, 12.809f, 17.162f, 12.493f, 17.397f, 1f, 12.409f, 17.470f, 1f, 10.409f, 19.470f, 2f, 10.146f, 19.732f, 10.115f, 20.147f, 10.336f, 20.446f, 1f, 10.409f, 20.530f, 1f, 12.409f, 22.530f, 2f, 12.687f, 22.806f, 13.130f, 22.821f, 13.427f, 22.566f, 2f, 13.723f, 22.310f, 13.774f, 21.870f, 13.542f, 21.554f, 1f, 13.470f, 21.470f, 1f, 12.720f, 20.720f, 2f, 16.329f, 20.421f, 19.381f, 17.930f, 20.397f, 14.454f, 2f, 21.412f, 10.977f, 20.182f, 7.235f, 17.301f, 5.040f, 2f, 16.972f, 4.789f, 16.501f, 4.852f, 16.250f, 5.181f, 0f, 10.530f, 1.471f, 2f, 10.238f, 1.764f, 10.238f, 2.238f, 10.530f, 2.531f, 1f, 11.280f, 3.281f, 2f, 7.732f, 3.573f, 4.714f, 5.987f, 3.649f, 9.384f, 2f, 2.584f, 12.781f, 3.684f, 16.485f, 6.430f, 18.751f, 2f, 6.749f, 19.015f, 7.223f, 18.970f, 7.487f, 18.651f, 2f, 7.750f, 18.331f, 7.705f, 17.858f, 7.386f, 17.594f, 2f, 5.139f, 15.739f, 4.220f, 12.720f, 5.053f, 9.928f, 2f, 5.886f, 7.136f, 8.310f, 5.113f, 11.206f, 4.794f, 1f, 10.530f, 5.471f, 2f, 10.335f, 5.659f, 10.257f, 5.938f, 10.326f, 6.200f, 2f, 10.395f, 6.463f, 10.599f, 6.667f, 10.862f, 6.736f, 2f, 11.124f, 6.804f, 11.403f, 6.726f, 11.591f, 6.531f, 1f, 13.591f, 4.531f, 2f, 13.883f, 4.238f, 13.883f, 3.764f, 13.591f, 3.471f, 1f, 11.591f, 1.471f, 2f, 11.298f, 1.179f, 10.824f, 1.179f, 10.531f, 1.471f};
     }
 
     private static Path buildPath(float[] d) {

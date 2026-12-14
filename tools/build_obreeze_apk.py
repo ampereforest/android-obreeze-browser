@@ -9,6 +9,7 @@ Usage:
 """
 
 import argparse
+import gzip
 import os
 import re
 import shutil
@@ -1278,6 +1279,124 @@ def apply_all_159_smali_hooks(smali_root: Path):
         return t
     apply("dex1/vf3.smali", patch_vf3, "ContextMenuDialogAnim")
 
+    # 38. CommandLine.d -> enable Chromium native ParallelDownloading by default
+    def patch_cmdline(t):
+        return _regex_sub_once(
+            t,
+            _ins_pat(
+                ":try_end_68",
+                ".catchall {:try_start_3 .. :try_end_68} :catchall_6c",
+                ":cond_68",
+                "monitor-exit v0",
+            ),
+            ":cond_68\n"
+            "    invoke-static {v0}, Lorg/chromium/chrome/browser/coui/CouiDownloadAndArchiveEnhancer;->ensureParallelDownloadsFlag(Ljava/lang/Object;)V\n"
+            "    :try_end_68\n"
+            "    .catchall {:try_start_3 .. :try_end_68} :catchall_6c\n"
+            "    monitor-exit v0",
+            "CommandLine.d",
+        )
+    apply("dex1/org/chromium/base/CommandLine.smali", patch_cmdline, "CommandLineParallelDL")
+
+    # 39. ArchivedTabsDialogCoordinator (pd0.g -> COUI Inactive items overhaul)
+    def patch_pd0(t):
+        return _regex_sub_once(
+            t,
+            _ins_pat(
+                "if-nez v0, :cond_1a3",
+                "invoke-virtual {p0}, Lpd0;->a()V",
+                ":cond_1a3",
+                "return-void",
+            ),
+            "if-nez v0, :cond_1a3\n\n"
+            "    invoke-virtual {p0}, Lpd0;->a()V\n\n"
+            "    :cond_1a3\n"
+            "    invoke-static {p0, v1}, Lorg/chromium/chrome/browser/coui/CouiDownloadAndArchiveEnhancer;->enhanceArchivedTabsDialog(Ljava/lang/Object;Landroid/view/View;)V\n\n"
+            "    return-void",
+            "pd0.g",
+        )
+    apply("dex1/pd0.smali", patch_pd0, "ArchivedTabsDialog")
+
+    # 40. DownloadActivity.s1 -> COUI Downloads page canvas, Fluent toolbar icons & rounded thumbnails
+    def patch_download_act(t):
+        return _regex_sub_once(
+            t,
+            _ins_pat(
+                "iget-object v0, v0, Lxs4;->i:Landroid/widget/FrameLayout;",
+                "invoke-virtual {p0, v0}, Lgve;->setContentView(Landroid/view/View;)V",
+            ),
+            "iget-object v0, v0, Lxs4;->i:Landroid/widget/FrameLayout;\n\n"
+            "    invoke-virtual {p0, v0}, Lgve;->setContentView(Landroid/view/View;)V\n\n"
+            "    invoke-static {p0, v0}, Lorg/chromium/chrome/browser/coui/CouiDownloadAndArchiveEnhancer;->attachToDownloadActivity(Landroid/app/Activity;Landroid/view/View;)V",
+            "DownloadActivity.s1",
+        )
+    apply("dex1/org/chromium/chrome/browser/app/download/home/DownloadActivity.smali", patch_download_act, "DownloadActivity")
+
+    # 41. Download item ViewHolder (ula.b -> append "Refresh link" menu item; ula.u -> cache OfflineItem + round thumbnail)
+    def patch_ula(t):
+        t = _regex_sub_once(
+            t,
+            _ins_pat(
+                "iput-object p0, v1, Lnla;->a:Lula;",
+                "iget-object p0, p0, Lula;->O:Lorg/chromium/ui/listmenu/ListMenuButton;",
+            ),
+            "iput-object p0, v1, Lnla;->a:Lula;\n\n"
+            "    invoke-static {p0, v0}, Lorg/chromium/chrome/browser/coui/CouiDownloadAndArchiveEnhancer;->appendRefreshLinkMenuItem(Ljava/lang/Object;Ljava/lang/Object;)V\n\n"
+            "    iget-object p0, p0, Lula;->O:Lorg/chromium/ui/listmenu/ListMenuButton;",
+            "ula.b",
+        )
+        t = _regex_sub_once(
+            t,
+            _ins_pat(
+                "move-object v0, p2",
+                "check-cast v0, Lwm8;",
+                "iget-object v0, v0, Lwm8;->e:Lorg/chromium/components/offline_items_collection/OfflineItem;",
+            ),
+            "invoke-static {p0, p2}, Lorg/chromium/chrome/browser/coui/CouiDownloadAndArchiveEnhancer;->onDownloadItemBound(Ljava/lang/Object;Ljava/lang/Object;)V\n\n"
+            "    move-object v0, p2\n\n"
+            "    check-cast v0, Lwm8;\n\n"
+            "    iget-object v0, v0, Lwm8;->e:Lorg/chromium/components/offline_items_collection/OfflineItem;",
+            "ula.u",
+        )
+        return t
+    apply("dex1/ula.smali", patch_ula, "DownloadItemHolder")
+
+    # 42. Download item menu click handler (nla.a -> intercept "Refresh link" COUI dialog)
+    def patch_nla(t):
+        return _regex_sub_once(
+            t,
+            _ins_pat(
+                "iget-object p0, p0, Lnla;->a:Lula;",
+                "sget-object p1, Lsn8;->a:Lahc;",
+            ),
+            "iget-object p0, p0, Lnla;->a:Lula;\n\n"
+            "    invoke-static {p0, p1, p2}, Lorg/chromium/chrome/browser/coui/CouiDownloadAndArchiveEnhancer;->onDownloadMenuItemClick(Ljava/lang/Object;Landroid/view/View;Ljava/lang/Object;)Z\n\n"
+            "    move-result p1\n\n"
+            "    if-eqz p1, :cond_ob_dl_orig\n\n"
+            "    return-void\n\n"
+            "    :cond_ob_dl_orig\n"
+            "    sget-object p1, Lsn8;->a:Lahc;",
+            "nla.a",
+        )
+    apply("dex1/nla.smali", patch_nla, "DownloadItemMenuClick")
+
+    # 43. DownloadLocationCustomView.onFinishInflate -> compact frosted COUI "Choose where to download" dialog
+    def patch_dl_loc(t):
+        return _regex_sub_once(
+            t,
+            _ins_pat(
+                "check-cast v0, Landroid/widget/CheckBox;",
+                "iput-object v0, p0, Lorg/chromium/chrome/browser/download/dialogs/DownloadLocationCustomView;->y:Landroid/widget/CheckBox;",
+                "return-void",
+            ),
+            "check-cast v0, Landroid/widget/CheckBox;\n\n"
+            "    iput-object v0, p0, Lorg/chromium/chrome/browser/download/dialogs/DownloadLocationCustomView;->y:Landroid/widget/CheckBox;\n\n"
+            "    invoke-static {p0}, Lorg/chromium/chrome/browser/coui/CouiDownloadAndArchiveEnhancer;->attachToDownloadLocationView(Landroid/view/View;)V\n\n"
+            "    return-void",
+            "DownloadLocationCustomView.onFinishInflate",
+        )
+    apply("dex1/org/chromium/chrome/browser/download/dialogs/DownloadLocationCustomView.smali", patch_dl_loc, "DownloadLocationDialog")
+
     print(f"  [SMALI] Applied {hooks_applied} hook groups cleanly.")
 
 
@@ -1348,6 +1467,12 @@ DEX1_HOOK_CLASSES = [
     "Lorg/chromium/chrome/browser/contextmenu/ContextMenuListView;",
     "Lyf3;",
     "Lvf3;",
+    "Lorg/chromium/base/CommandLine;",
+    "Lpd0;",
+    "Lorg/chromium/chrome/browser/app/download/home/DownloadActivity;",
+    "Lula;",
+    "Lnla;",
+    "Lorg/chromium/chrome/browser/download/dialogs/DownloadLocationCustomView;",
 ]
 
 DEX2_HOOK_CLASSES = [
@@ -1431,6 +1556,69 @@ def build_patched_base_dex(upstream_apk: Path, abi: str, cache_dir: Path):
     raw_d1.unlink(missing_ok=True)
     raw_d2.unlink(missing_ok=True)
     return dex1_out, dex2_out, patch1_out, patch2_out
+
+
+def patch_resources_pak(pak_bytes: bytes) -> bytes:
+    """
+    Rewrites Chromium DataPack v5 (assets/resources.pak+<hash>+) cleanly to inject OBreeze's
+    ColorOS 17 (COUI) mobile revamp into chrome://extensions (rid=17740 HTML canvas + rid=17741 JS module).
+    """
+    ver, enc, res_cnt, alias_cnt = struct.unpack_from("<IB3xHH", pak_bytes, 0)
+    assert ver == 5, f"Expected DataPack v5, got v{ver}"
+    table_off = 12
+    entries = [struct.unpack_from("<HI", pak_bytes, table_off + i * 6) for i in range(res_cnt + 1)]
+    alias_off = table_off + (res_cnt + 1) * 6
+    alias_bytes = pak_bytes[alias_off : alias_off + alias_cnt * 4]
+    data_start = alias_off + alias_cnt * 4
+    assert entries[0][1] == data_start, f"Unexpected DataPack data_start {entries[0][1]} != {data_start}"
+
+    ext_js_path = REPO_DIR / "coui" / "webui" / "obreeze_extensions_coui.js"
+    assert ext_js_path.is_file(), f"Missing {ext_js_path}"
+    ext_coui_js = ext_js_path.read_bytes()
+
+    canvas_css = (
+        b"<style>html,body{background:#F0F1F3!important;margin:0;overflow-y:auto!important;}"
+        b"@media(prefers-color-scheme:dark){html,body{background:#000000!important;}}</style>"
+    )
+
+    payloads = []
+    patched_html = False
+    patched_js = False
+    for i in range(res_cnt):
+        rid, s = entries[i]
+        e = entries[i + 1][1]
+        blob = pak_bytes[s:e]
+        if rid == 17740:
+            gz = blob[:2] == b"\x1f\x8b"
+            raw = gzip.decompress(blob) if gz else blob
+            assert b"<extensions-manager>" in raw, "rid=17740 is not extensions.html!"
+            raw = raw.replace(b"</head>", canvas_css + b"\n</head>", 1)
+            blob = gzip.compress(raw, compresslevel=6, mtime=0) if gz else raw
+            patched_html = True
+        elif rid == 17741:
+            gz = blob[:2] == b"\x1f\x8b"
+            raw = gzip.decompress(blob) if gz else blob
+            assert b"extensions-manager" in raw, "rid=17741 is not extensions.js!"
+            raw = raw + b"\n;\n" + ext_coui_js + b"\n"
+            blob = gzip.compress(raw, compresslevel=6, mtime=0) if gz else raw
+            patched_js = True
+        payloads.append((rid, blob))
+
+    assert patched_html and patched_js, f"Failed to patch extensions in resources.pak (html={patched_html}, js={patched_js})"
+
+    out = bytearray()
+    out += struct.pack("<IB3xHH", ver, enc, res_cnt, alias_cnt)
+    cur_off = data_start
+    for rid, blob in payloads:
+        out += struct.pack("<HI", rid, cur_off)
+        cur_off += len(blob)
+    out += struct.pack("<HI", 0, cur_off)
+    out += alias_bytes
+    for _, blob in payloads:
+        out += blob
+    assert len(out) == cur_off
+    print(f"  [PAK] Patched chrome://extensions (rid=17740 HTML + rid=17741 JS COUI revamp, {len(pak_bytes)} -> {len(out)} B)")
+    return bytes(out)
 
 
 def should_keep_locale_entry(filename: str) -> bool:
@@ -1529,6 +1717,11 @@ def package_apk(abi: str, fast_java: bool = False, compress_level: int = 6):
             if fn in icon_overrides:
                 ct = zipfile.ZIP_STORED if fn.endswith(".png") or "." not in os.path.basename(fn) else zipfile.ZIP_DEFLATED
                 zout.writestr(fn, icon_overrides[fn], compress_type=ct)
+                continue
+
+            if fn.startswith("assets/resources.pak"):
+                data = patch_resources_pak(zin.read(fn))
+                zout.writestr(fn, data, compress_type=zipfile.ZIP_STORED)
                 continue
 
             data = zin.read(fn)

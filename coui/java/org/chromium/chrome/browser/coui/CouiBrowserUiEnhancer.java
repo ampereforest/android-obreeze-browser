@@ -4864,7 +4864,7 @@ public final class CouiBrowserUiEnhancer {
         });
     }
 
-    private static void styleSettingsWindow(Activity activity, boolean dark, int canvasColor) {
+    static void styleSettingsWindow(Activity activity, boolean dark, int canvasColor) {
         Window w = activity.getWindow();
         if (w == null) return;
         w.clearFlags(WindowManager.LayoutParams.FLAG_TRANSLUCENT_STATUS
@@ -8866,6 +8866,15 @@ public final class CouiBrowserUiEnhancer {
                     int top = Math.round((vLoc[1] - svLoc[1]) / svScale[1]);
                     int right = Math.round((vLoc[0] + tw - svLoc[0]) / svScale[0]);
                     int bottom = Math.round((vLoc[1] + th - svLoc[1]) / svScale[1]);
+                    boolean isCapsuleSlot = (slot == SLOT_LEFT || slot == SLOT_CENTER
+                            || slot == SLOT_RIGHT || slot == SLOT_EXTENSION);
+                    // Inset circular/capsule slots by 2px inward so zero blur halo ever leaks past the 1px hairline border!
+                    if (isCapsuleSlot && (right - left) > 8 && (bottom - top) > 8) {
+                        left += 2;
+                        top += 2;
+                        right -= 2;
+                        bottom -= 2;
+                    }
                     tmpCrop.set(left, top, right, bottom);
 
                     boolean overlaps = tmpCrop.intersects(0, 0, primarySv.getWidth(), primarySv.getHeight());
@@ -8886,15 +8895,15 @@ public final class CouiBrowserUiEnhancer {
                         arr[slot] = sl;
                     }
 
-                    float cornerPx;
+                    float scaledCorner;
                     if (slotCornerDp[slot] < 0f) {
-                        cornerPx = 0f; // Full-bleed edge-to-edge header strip (ZERO corner leaks!)
+                        scaledCorner = 0f; // Full-bleed edge-to-edge header strip (ZERO corner leaks!)
                     } else if (slotCornerDp[slot] > 0f) {
-                        cornerPx = dpF(activity, slotCornerDp[slot]) * Math.min(vScale[0], vScale[1]);
+                        scaledCorner = (dpF(activity, slotCornerDp[slot]) * Math.min(vScale[0], vScale[1])) / svScale[1];
                     } else {
-                        cornerPx = Math.min(tw, th) * 0.5f;
+                        // Exact mathematical circle / full-capsule corner radius matched to inset tmpCrop
+                        scaledCorner = Math.min(tmpCrop.width(), tmpCrop.height()) * 0.5f;
                     }
-                    float scaledCorner = cornerPx / svScale[1];
                     int blurPx = dp(activity, slotBlurDp[slot] > 0 ? slotBlurDp[slot] : 22);
 
                     if (!sl.visible || !tmpCrop.equals(sl.crop)
@@ -8906,7 +8915,12 @@ public final class CouiBrowserUiEnhancer {
                         tx.setLayer(sl.child, 2 + slot);
                         M_SET_CORNER_RADIUS.invoke(tx, sl.child, scaledCorner);
                         boolean appliedCustomized = false;
-                        if (M_SET_BLUR_RADIUS_PARAMS != null && !oplusParamsFailed && slot != SLOT_ADDRESS_BAR) {
+                        // IMPORTANT (Sprint 17 §5.1): OplusBlurParams's smooth-corner Kawase shader caps large
+                        // circular corner radii into rounded-square bounds + paints mBlendColor across the corners,
+                        // causing visible square blur bleed around circular navmenu buttons! Use standard AOSP
+                        // 2-arg setBackgroundBlurRadius on capsule/circle slots so SurfaceFlinger clips strictly
+                        // to the exact mathematical height/2f circle with 0 px bleed!
+                        if (!isCapsuleSlot && M_SET_BLUR_RADIUS_PARAMS != null && !oplusParamsFailed && slot != SLOT_ADDRESS_BAR) {
                             try {
                                 float[] bp = buildOplusBlurParam(darkMode, slot == SLOT_FLYOUT || slot == SLOT_CONTEXT_MENU);
                                 M_SET_BLUR_RADIUS_PARAMS.invoke(tx, sl.child, blurPx, bp);
@@ -8919,7 +8933,7 @@ public final class CouiBrowserUiEnhancer {
                         if (!appliedCustomized) {
                             M_SET_BLUR_RADIUS.invoke(tx, sl.child, blurPx);
                         }
-                        if (M_SET_COLOR_TRANSFORM != null && !colorTxFailed && slot != SLOT_ADDRESS_BAR) {
+                        if (!isCapsuleSlot && M_SET_COLOR_TRANSFORM != null && !colorTxFailed && slot != SLOT_ADDRESS_BAR) {
                             try {
                                 M_SET_COLOR_TRANSFORM.invoke(tx, sl.child,
                                         darkMode ? VIBRANT_DARK_MATRIX : VIBRANT_LIGHT_MATRIX,
@@ -10867,11 +10881,22 @@ public final class CouiBrowserUiEnhancer {
             LayoutParams rightLp = new LayoutParams(circleSizePx, barHeight, Gravity.END | Gravity.BOTTOM);
             addView(rightCircleView, rightLp);
 
-            // Hardware-accelerated native COUI frosted blur slots (SurfaceControl Kawase blur over webpages;
-            // clean RenderNode Gaussian blur over NTP & Tab Switcher — zero thick Liquid Glass rims!)
+            // Hardware-accelerated native COUI frosted blur slots (standard AOSP SurfaceControl blur
+            // clipped strictly to inset height/2f circular capsule with 0 px corner bleed!)
             blurController.setSlot(SurfaceViewBlurController.SLOT_LEFT, leftCircleView, 0f, 20);
             blurController.setSlot(SurfaceViewBlurController.SLOT_CENTER, centerPillView, 0f, 20);
             blurController.setSlot(SurfaceViewBlurController.SLOT_RIGHT, rightCircleView, 0f, 20);
+            final OnLayoutChangeListener morphBlurSync = new OnLayoutChangeListener() {
+                @Override
+                public void onLayoutChange(View v, int l, int t, int r, int b, int ol, int ot, int orr, int ob) {
+                    if (l != ol || t != ot || r != orr || b != ob) {
+                        blurController.update();
+                    }
+                }
+            };
+            leftCircleView.addOnLayoutChangeListener(morphBlurSync);
+            centerPillView.addOnLayoutChangeListener(morphBlurSync);
+            rightCircleView.addOnLayoutChangeListener(morphBlurSync);
 
             setOnApplyWindowInsetsListener(new OnApplyWindowInsetsListener() {
                 @Override
