@@ -1397,6 +1397,19 @@ def apply_all_159_smali_hooks(smali_root: Path):
         )
     apply("dex1/org/chromium/chrome/browser/download/dialogs/DownloadLocationCustomView.smali", patch_dl_loc, "DownloadLocationDialog")
 
+    # 44. ViewDrawBlocker.blockViewDrawUntilReady (Lbdi;->a) -> eliminate artificial ~350ms AppLaunchDrawBlocker Frame-1 hold
+    def patch_bdi(t):
+        return _replace_method(
+            t,
+            ".method public static a(Landroid/view/View;Ljava/util/function/Supplier;)V",
+            ".method public static a(Landroid/view/View;Ljava/util/function/Supplier;)V\n"
+            "    .registers 2\n"
+            "    return-void\n"
+            ".end method",
+            "ViewDrawBlocker.instantFirstDraw",
+        )
+    apply("dex2/bdi.smali", patch_bdi, "AppLaunchDrawBlocker")
+
     print(f"  [SMALI] Applied {hooks_applied} hook groups cleanly.")
 
 
@@ -1489,6 +1502,7 @@ DEX2_HOOK_CLASSES = [
     "Lorg/chromium/content/browser/GestureListenerManagerImpl;",
     "Lki5;",
     "Lbi5;",
+    "Lbdi;",
 ]
 
 

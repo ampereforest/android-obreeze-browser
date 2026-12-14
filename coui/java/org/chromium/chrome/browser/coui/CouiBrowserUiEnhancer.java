@@ -3771,14 +3771,36 @@ public final class CouiBrowserUiEnhancer {
 
     private static boolean sRustInitLogged = false;
 
+    private static void warmRustBridgeOnIdle() {
+        if (sRustInitLogged) return;
+        sRustInitLogged = true;
+        try {
+            android.os.Looper.myQueue().addIdleHandler(new android.os.MessageQueue.IdleHandler() {
+                @Override
+                public boolean queueIdle() {
+                    Thread t = new Thread(new Runnable() {
+                        @Override
+                        public void run() {
+                            try {
+                                Log.i(TAG, "RustCore=" + ObreezeRustBridge.getEngineVersion()
+                                        + " native=" + ObreezeRustBridge.isNativeActive());
+                            } catch (Throwable ignored) {}
+                        }
+                    }, "OBreezeRustWarm");
+                    t.setDaemon(true);
+                    t.start();
+                    return false;
+                }
+            });
+        } catch (Throwable ignored) {}
+    }
+
     /** Hooked into ChromeTabbedActivity.onResume(). */
     public static void attachToBrowser(final Activity activity) {
         if (activity == null) return;
         try {
             if (!sRustInitLogged) {
-                sRustInitLogged = true;
-                Log.i(TAG, "RustCore=" + ObreezeRustBridge.getEngineVersion()
-                        + " native=" + ObreezeRustBridge.isNativeActive());
+                warmRustBridgeOnIdle();
             }
             Window w = activity.getWindow();
             if (w != null) {
@@ -3804,7 +3826,10 @@ public final class CouiBrowserUiEnhancer {
             }
             final ViewGroup content = activity.findViewById(android.R.id.content);
             if (content == null) return;
-            hideTopToolbarButtons(w != null ? w.getDecorView() : content);
+            View ctrlCont = content.findViewById(ID_CONTROL_CONTAINER);
+            if (ctrlCont != null) {
+                hideTopToolbarButtons(ctrlCont);
+            }
 
             View existing = content.findViewWithTag(NAV_TAG);
             final boolean customizeOpen = ObreezeCustomizeEngine.isOverlayOpen(activity);
@@ -8840,13 +8865,14 @@ public final class CouiBrowserUiEnhancer {
         static final int SLOT_CONTEXT_MENU = 6;
         private static final int SLOT_COUNT = 7;
 
-        private static final Method M_SET_EFFECT_LAYER;
-        private static final Method M_SET_BLUR_RADIUS;
-        private static final Method M_SET_BLUR_RADIUS_PARAMS;
-        private static final Method M_SET_COLOR_TRANSFORM;
-        private static final Method M_SET_CORNER_RADIUS;
-        private static final Method M_SET_CORNER_RADIUS_EXT;
-        static final boolean HIDDEN_API_AVAILABLE;
+        private static volatile boolean sHiddenApiInit = false;
+        private static Method M_SET_EFFECT_LAYER;
+        private static Method M_SET_BLUR_RADIUS;
+        private static Method M_SET_BLUR_RADIUS_PARAMS;
+        private static Method M_SET_COLOR_TRANSFORM;
+        private static Method M_SET_CORNER_RADIUS;
+        private static Method M_SET_CORNER_RADIUS_EXT;
+        static volatile boolean HIDDEN_API_AVAILABLE = false;
 
         // Clean neutral COUI frosted saturation (1.14x light / 1.16x dark) with subtle brightness balance
         private static final float[] VIBRANT_LIGHT_MATRIX = buildSatMatrix3x3(1.14f);
@@ -8903,61 +8929,67 @@ public final class CouiBrowserUiEnhancer {
             return p;
         }
 
-        static {
-            Method mEffect = null;
-            Method mBlur = null;
-            Method mBlurParams = null;
-            Method mColorTx = null;
-            Method mCorner = null;
-            Method mCornerExt = null;
-            try {
-                mEffect = SurfaceControl.Builder.class.getDeclaredMethod("setEffectLayer");
-                mEffect.setAccessible(true);
-            } catch (Throwable t) {
-                Log.w(TAG, "SurfaceControl.Builder.setEffectLayer unavailable: " + t);
+        static boolean ensureHiddenApiInit() {
+            if (sHiddenApiInit) return HIDDEN_API_AVAILABLE;
+            synchronized (SurfaceViewBlurController.class) {
+                if (sHiddenApiInit) return HIDDEN_API_AVAILABLE;
+                Method mEffect = null;
+                Method mBlur = null;
+                Method mBlurParams = null;
+                Method mColorTx = null;
+                Method mCorner = null;
+                Method mCornerExt = null;
+                try {
+                    mEffect = SurfaceControl.Builder.class.getDeclaredMethod("setEffectLayer");
+                    mEffect.setAccessible(true);
+                } catch (Throwable t) {
+                    Log.w(TAG, "SurfaceControl.Builder.setEffectLayer unavailable: " + t);
+                }
+                try {
+                    mBlur = SurfaceControl.Transaction.class.getDeclaredMethod(
+                            "setBackgroundBlurRadius", SurfaceControl.class, int.class);
+                    mBlur.setAccessible(true);
+                } catch (Throwable t) {
+                    Log.w(TAG, "SurfaceControl.Transaction.setBackgroundBlurRadius unavailable: " + t);
+                }
+                try {
+                    mBlurParams = SurfaceControl.Transaction.class.getDeclaredMethod(
+                            "setBackgroundBlurRadius", SurfaceControl.class, int.class, float[].class);
+                    mBlurParams.setAccessible(true);
+                } catch (Throwable ignored) {}
+                try {
+                    mColorTx = SurfaceControl.Transaction.class.getDeclaredMethod(
+                            "setColorTransform", SurfaceControl.class, float[].class, float[].class);
+                    mColorTx.setAccessible(true);
+                } catch (Throwable ignored) {}
+                try {
+                    mCorner = SurfaceControl.Transaction.class.getDeclaredMethod(
+                            "setCornerRadius", SurfaceControl.class, float.class);
+                    mCorner.setAccessible(true);
+                } catch (Throwable t) {
+                    Log.w(TAG, "SurfaceControl.Transaction.setCornerRadius unavailable: " + t);
+                }
+                try {
+                    // ColorOS 17 public whitelist API: bypasses OplusTransactionExt default weight=1.7f squircle
+                    // so capsule/circle SurfaceControl blur layers clip to a true 0.0f-weight mathematical circle!
+                    mCornerExt = SurfaceControl.Transaction.class.getDeclaredMethod(
+                            "setCornerRadiusExt", SurfaceControl.class, float.class, float.class);
+                    mCornerExt.setAccessible(true);
+                } catch (Throwable ignored) {}
+                M_SET_EFFECT_LAYER = mEffect;
+                M_SET_BLUR_RADIUS = mBlur;
+                M_SET_BLUR_RADIUS_PARAMS = mBlurParams;
+                M_SET_COLOR_TRANSFORM = mColorTx;
+                M_SET_CORNER_RADIUS = mCorner;
+                M_SET_CORNER_RADIUS_EXT = mCornerExt;
+                HIDDEN_API_AVAILABLE = (mEffect != null && mBlur != null && mCorner != null);
+                sHiddenApiInit = true;
+                Log.i(TAG, "SurfaceViewBlurController hiddenApi=" + HIDDEN_API_AVAILABLE
+                        + " oplusBlurParam=" + (mBlurParams != null)
+                        + " cornerRadiusExt=" + (mCornerExt != null)
+                        + " colorTransform=" + (mColorTx != null));
             }
-            try {
-                mBlur = SurfaceControl.Transaction.class.getDeclaredMethod(
-                        "setBackgroundBlurRadius", SurfaceControl.class, int.class);
-                mBlur.setAccessible(true);
-            } catch (Throwable t) {
-                Log.w(TAG, "SurfaceControl.Transaction.setBackgroundBlurRadius unavailable: " + t);
-            }
-            try {
-                mBlurParams = SurfaceControl.Transaction.class.getDeclaredMethod(
-                        "setBackgroundBlurRadius", SurfaceControl.class, int.class, float[].class);
-                mBlurParams.setAccessible(true);
-            } catch (Throwable ignored) {}
-            try {
-                mColorTx = SurfaceControl.Transaction.class.getDeclaredMethod(
-                        "setColorTransform", SurfaceControl.class, float[].class, float[].class);
-                mColorTx.setAccessible(true);
-            } catch (Throwable ignored) {}
-            try {
-                mCorner = SurfaceControl.Transaction.class.getDeclaredMethod(
-                        "setCornerRadius", SurfaceControl.class, float.class);
-                mCorner.setAccessible(true);
-            } catch (Throwable t) {
-                Log.w(TAG, "SurfaceControl.Transaction.setCornerRadius unavailable: " + t);
-            }
-            try {
-                // ColorOS 17 public whitelist API: bypasses OplusTransactionExt default weight=1.7f squircle
-                // so capsule/circle SurfaceControl blur layers clip to a true 0.0f-weight mathematical circle!
-                mCornerExt = SurfaceControl.Transaction.class.getDeclaredMethod(
-                        "setCornerRadiusExt", SurfaceControl.class, float.class, float.class);
-                mCornerExt.setAccessible(true);
-            } catch (Throwable ignored) {}
-            M_SET_EFFECT_LAYER = mEffect;
-            M_SET_BLUR_RADIUS = mBlur;
-            M_SET_BLUR_RADIUS_PARAMS = mBlurParams;
-            M_SET_COLOR_TRANSFORM = mColorTx;
-            M_SET_CORNER_RADIUS = mCorner;
-            M_SET_CORNER_RADIUS_EXT = mCornerExt;
-            HIDDEN_API_AVAILABLE = (mEffect != null && mBlur != null && mCorner != null);
-            Log.i(TAG, "SurfaceViewBlurController hiddenApi=" + HIDDEN_API_AVAILABLE
-                    + " oplusBlurParam=" + (mBlurParams != null)
-                    + " cornerRadiusExt=" + (mCornerExt != null)
-                    + " colorTransform=" + (mColorTx != null));
+            return HIDDEN_API_AVAILABLE;
         }
 
         private static final class SlotLayer {
@@ -9024,11 +9056,13 @@ public final class CouiBrowserUiEnhancer {
         }
 
         boolean isBlurActive() {
-            return HIDDEN_API_AVAILABLE && !failed && !blurSuppressed && hasActiveBlur;
+            return sHiddenApiInit && HIDDEN_API_AVAILABLE && !failed && !blurSuppressed && hasActiveBlur;
         }
 
         void update() {
-            if (failed || !HIDDEN_API_AVAILABLE || Build.VERSION.SDK_INT < 31) return;
+            if (failed || Build.VERSION.SDK_INT < 31) return;
+            if (blurSuppressed && !sHiddenApiInit) return;
+            if (!ensureHiddenApiInit()) return;
             try {
                 updateInternal();
             } catch (Throwable t) {
@@ -9367,7 +9401,7 @@ public final class CouiBrowserUiEnhancer {
      * ContextMenuDialog) into the active ChromeTabbedActivity's SurfaceViewBlurController.
      */
     static boolean setContextMenuBlurTarget(View card, float cornerDp, int blurDp) {
-        if (card == null || !SurfaceViewBlurController.HIDDEN_API_AVAILABLE) return false;
+        if (card == null || !SurfaceViewBlurController.ensureHiddenApiInit()) return false;
         CouiLiquidGlassNavBar nav = resolveActiveNavBar(null);
         if (nav == null || nav.blurController == null || nav.isInViewBackdropMode()) return false;
         nav.blurController.setSlot(SurfaceViewBlurController.SLOT_CONTEXT_MENU, card, cornerDp, blurDp);
@@ -9568,7 +9602,9 @@ public final class CouiBrowserUiEnhancer {
 
         private final Activity activity;
         private final SurfaceViewBlurController blurController;
-        private final AudioManager audioManager;
+        private AudioManager audioManager;
+        private boolean audioManagerInit = false;
+        private final long createdAtMs = SystemClock.uptimeMillis();
         private final AccessoryCircleView leftCircleView;
         private final CenterCapsuleView centerPillView;
         private final AccessoryCircleView rightCircleView;
@@ -10127,7 +10163,9 @@ public final class CouiBrowserUiEnhancer {
         private Object getActiveTabFromBcm() {
             java.lang.ref.WeakReference<Object> ref = cachedBcmRef;
             Object bcm = (ref != null) ? ref.get() : null;
-            if (bcm == null || bcmTabField == null) return null;
+            if (bcm == null) return null;
+            if (!bcmReflectInit) ensureBcmReflection(bcm);
+            if (bcmTabField == null) return null;
             try {
                 return bcmTabField.get(bcm);
             } catch (Throwable ignored) {
@@ -10138,7 +10176,7 @@ public final class CouiBrowserUiEnhancer {
         private int getLiveTopControlsHeightPx() {
             java.lang.ref.WeakReference<Object> ref = cachedBcmRef;
             Object bcm = (ref != null) ? ref.get() : null;
-            if (bcm != null && bcmTopHeightField != null) {
+            if (bcm != null && bcmReflectInit && bcmTopHeightField != null) {
                 try {
                     int h = bcmTopHeightField.getInt(bcm);
                     if (h > 0) return h;
@@ -10154,7 +10192,7 @@ public final class CouiBrowserUiEnhancer {
             if (inNtp || inTabSwitcher) return 0;
             java.lang.ref.WeakReference<Object> ref = cachedBcmRef;
             Object bcm = (ref != null) ? ref.get() : null;
-            if (bcm != null && bcmContentOffsetField != null) {
+            if (bcm != null && bcmReflectInit && bcmContentOffsetField != null) {
                 try {
                     return Math.max(0, bcmContentOffsetField.getInt(bcm));
                 } catch (Throwable ignored) {}
@@ -10206,6 +10244,11 @@ public final class CouiBrowserUiEnhancer {
         }
 
         private void pushChromiumBrowserControls(boolean hide, boolean animate, boolean forceShownOnShow) {
+            if (!bcmReflectInit) {
+                java.lang.ref.WeakReference<Object> ref = cachedBcmRef;
+                Object bcm = (ref != null) ? ref.get() : null;
+                if (bcm != null) ensureBcmReflection(bcm);
+            }
             if (tkfUpdateMethod == null) return;
             Object tab = getActiveTabFromBcm();
             if (!isEligibleWebTab(tab)) return;
@@ -10491,7 +10534,9 @@ public final class CouiBrowserUiEnhancer {
                 if (cachedBcmRef == null || cachedBcmRef.get() != browserControlsManager) {
                     cachedBcmRef = new java.lang.ref.WeakReference<Object>(browserControlsManager);
                 }
-                ensureBcmReflection(browserControlsManager);
+                if (rawTopOffsetPx != 0 || barsHiddenByScroll) {
+                    ensureBcmReflection(browserControlsManager);
+                }
             }
             long now = SystemClock.uptimeMillis();
             if (rawTopOffsetPx != lastRawControlsOffset) {
@@ -11136,17 +11181,20 @@ public final class CouiBrowserUiEnhancer {
                     boolean ctxMenuOpen = CouiContextMenuEnhancer.isContextMenuActive();
                     boolean anyOverlayOpen = flyoutOpen || extQuickOpen || tabCtxOpen || closeAllOpen || ctxMenuOpen;
 
-                    if (stateChanged || (now - lastVideoCheckMs >= 350L)) {
+                    if ((now - createdAtMs >= 600L) && (stateChanged || (now - lastVideoCheckMs >= 350L))) {
                         lastVideoCheckMs = now;
                         boolean winKeepOn = (w.getAttributes() != null
                                 && (w.getAttributes().flags & WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) != 0);
                         boolean viewKeepOn = !winKeepOn && !isInViewBackdropMode() && !cachedIsMediaUrl
                                 && hasKeepScreenOnView(decor, 0);
                         boolean audioPlaying = false;
-                        if (!cachedIsMediaUrl && !winKeepOn && !viewKeepOn && audioManager != null) {
-                            try {
-                                audioPlaying = audioManager.isMusicActive();
-                            } catch (Throwable ignored) {}
+                        if (!cachedIsMediaUrl && !winKeepOn && !viewKeepOn && !isInViewBackdropMode()) {
+                            AudioManager am = getLazyAudioManager();
+                            if (am != null) {
+                                try {
+                                    audioPlaying = am.isMusicActive();
+                                } catch (Throwable ignored) {}
+                            }
                         }
                         cachedMediaActive = cachedIsMediaUrl || winKeepOn || viewKeepOn || audioPlaying;
                     }
@@ -11223,16 +11271,21 @@ public final class CouiBrowserUiEnhancer {
             }
         };
 
+        private AudioManager getLazyAudioManager() {
+            if (!audioManagerInit) {
+                audioManagerInit = true;
+                try {
+                    audioManager = (AudioManager) activity.getSystemService(Context.AUDIO_SERVICE);
+                } catch (Throwable ignored) {}
+            }
+            return audioManager;
+        }
+
         public CouiLiquidGlassNavBar(final Activity activity) {
             super(activity);
             this.activity = activity;
             this.isDark = isDarkMode(activity);
             this.blurController = new SurfaceViewBlurController(activity, this);
-            AudioManager am = null;
-            try {
-                am = (AudioManager) activity.getSystemService(Context.AUDIO_SERVICE);
-            } catch (Throwable ignored) {}
-            this.audioManager = am;
             setBackground(null);
             setClipChildren(false);
             setClipToPadding(false);
@@ -12868,6 +12921,7 @@ public final class CouiBrowserUiEnhancer {
     // =========================================================================
 
     private static final WeakHashMap<Activity, WeakReference<Object>> sExtMediators = new WeakHashMap<>();
+    private static final ArrayList<WeakReference<Object>> sPendingExtMediators = new ArrayList<>(4);
     private static WeakReference<View> sPendingExtAnchorRef;
     private static long sPendingExtAnchorTimeMs = 0L;
 
@@ -12964,20 +13018,48 @@ public final class CouiBrowserUiEnhancer {
         }
     }
 
-    /** Called by smali hook at entry of Lqg5.h() (ExtensionActionListMediator.reconcileActionItems). */
+    /** Called by smali hook at entry of Lqg5.h() (ExtensionActionListMediator.reconcileActionItems).
+     *  O(1) zero-reflection enqueue on cold start; reflection resolves strictly lazily on extension menu open. */
     public static void registerExtensionMediator(Object mediator) {
         if (mediator == null) return;
-        try {
-            ensureExtReflection(mediator);
-            if (sExtMedActivityField == null) return;
-            Object actObj = sExtMedActivityField.get(mediator);
-            if (actObj instanceof Activity) {
-                synchronized (sExtMediators) {
-                    sExtMediators.put((Activity) actObj, new WeakReference<>(mediator));
+        synchronized (sPendingExtMediators) {
+            for (int i = sPendingExtMediators.size() - 1; i >= 0; i--) {
+                Object existing = sPendingExtMediators.get(i).get();
+                if (existing == null) {
+                    sPendingExtMediators.remove(i);
+                } else if (existing == mediator) {
+                    return;
                 }
             }
-        } catch (Throwable t) {
-            Log.w(TAG, "registerExtensionMediator failed", t);
+            sPendingExtMediators.add(new WeakReference<>(mediator));
+        }
+    }
+
+    private static void flushPendingExtensionMediators() {
+        List<Object> pending = null;
+        synchronized (sPendingExtMediators) {
+            if (sPendingExtMediators.isEmpty()) return;
+            pending = new ArrayList<>(sPendingExtMediators.size());
+            for (int i = 0; i < sPendingExtMediators.size(); i++) {
+                Object m = sPendingExtMediators.get(i).get();
+                if (m != null) pending.add(m);
+            }
+            sPendingExtMediators.clear();
+        }
+        for (int i = 0; i < pending.size(); i++) {
+            Object med = pending.get(i);
+            try {
+                ensureExtReflection(med);
+                if (sExtMedActivityField == null) continue;
+                Object actObj = sExtMedActivityField.get(med);
+                if (actObj instanceof Activity) {
+                    synchronized (sExtMediators) {
+                        sExtMediators.put((Activity) actObj, new WeakReference<>(med));
+                    }
+                }
+            } catch (Throwable t) {
+                Log.w(TAG, "flushPendingExtensionMediators failed", t);
+            }
         }
     }
 
@@ -13020,6 +13102,7 @@ public final class CouiBrowserUiEnhancer {
 
     private static Object getExtensionMediator(Activity activity) {
         if (activity == null) return null;
+        flushPendingExtensionMediators();
         synchronized (sExtMediators) {
             WeakReference<Object> ref = sExtMediators.get(activity);
             return ref != null ? ref.get() : null;
