@@ -11,10 +11,12 @@ import android.content.res.ColorStateList;
 import android.content.res.Configuration;
 import android.graphics.Canvas;
 import android.graphics.Color;
+import android.graphics.LinearGradient;
 import android.graphics.Outline;
 import android.graphics.Paint;
 import android.graphics.Rect;
 import android.graphics.RectF;
+import android.graphics.Shader;
 import android.graphics.Typeface;
 import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.Drawable;
@@ -31,6 +33,7 @@ import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.Menu;
 import android.view.MenuItem;
+import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.ViewOutlineProvider;
@@ -39,6 +42,7 @@ import android.view.Window;
 import android.view.WindowInsets;
 import android.view.WindowInsetsController;
 import android.view.WindowManager;
+import android.view.animation.OvershootInterpolator;
 import android.widget.Button;
 import android.widget.CheckBox;
 import android.widget.EditText;
@@ -82,6 +86,12 @@ public final class CouiDownloadAndArchiveEnhancer {
     private static final int ID_DOWNLOAD_HOME_RV = 0x7f010450;
     private static final int ID_DOWNLOAD_STORAGE_SUMMARY = 0x7f010453;
     private static final int ID_DOWNLOAD_TOOLBAR = 0x7f010454;
+    private static final int ID_DOWNLOAD_TOOLBAR_BG = 0x7f010078;
+    private static final int ID_DOWNLOAD_FADING_SHADOW = 0x7f010bd4;
+    private static final int ID_SEARCH_VIEW = 0x7f010b69;
+    private static final int ID_SEARCH_TEXT = 0x7f010b68;
+    private static final int ID_SEARCH_CLEAR_BTN = 0x7f0102c6;
+    private static final int ID_SELECTION_MODE_NUMBER = 0x7f010bb4;
     private static final int ID_SETTINGS_MENU = 0x7f010bc9;
     private static final int ID_SEARCH_MENU = 0x7f010b5f;
     private static final int ID_CLOSE_MENU = 0x7f0102d9;
@@ -97,12 +107,16 @@ public final class CouiDownloadAndArchiveEnhancer {
     private static final String TAG_TOP_CLOSE_ALL = "obreeze_inactive_top_close_all";
     private static final String TAG_ROUNDED_THUMB = "obreeze_rounded_thumb";
     private static final String TAG_LOCATION_STYLED = "obreeze_dl_loc_styled";
+    private static final String TAG_COUI_DL_HEADER = "obreeze_coui_dl_header";
+    private static final String TAG_COUI_DL_TB_WATCHED = "obreeze_coui_dl_tb_watched";
     private static final String LABEL_REFRESH_LINK = "Refresh link";
     private static final int REFRESH_LINK_MENU_ID = 0x7f019901;
 
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
     private static final ExecutorService PROBE_EXEC = Executors.newSingleThreadExecutor();
     private static final WeakHashMap<Object, Object> HOLDER_TO_OFFLINE_ITEM = new WeakHashMap<Object, Object>();
+    private static final WeakHashMap<View, Integer> RV_BASE_SCROLL = new WeakHashMap<View, Integer>();
+    private static final String TAG_STORAGE_WATCHED = "obreeze_dl_stor_watched";
 
     private CouiDownloadAndArchiveEnhancer() {}
 
@@ -471,8 +485,263 @@ public final class CouiDownloadAndArchiveEnhancer {
     }
 
     // =========================================================================
-    // SECTION 5.3 — Downloads Page UI Overhaul (Matching titanium-settings.png)
+    // SECTION 5.3 — Downloads Page COUI Header 1:1 with OBreeze Settings
+    //   [ X ] [ Search ] [ Settings ]  (top-left circular 40dp COUI glass buttons)
+    //   <breathing space>
+    //   Downloads                      (33sp COUI expanded title)
+    //   Using xx MB of xxx GB          (muted COUI storage summary directly below)
+    //   ZERO dividers anywhere in the header!
     // =========================================================================
+
+    /**
+     * Authentic 40dp ColorOS 17 Liquid Glass Circular Action Button (1:1 with CouiSettingsBackButtonView).
+     */
+    private static final class CouiCircularGlassActionButton extends View {
+        private final int iconId;
+        private boolean isDark;
+        private final Runnable onAction;
+        private final Paint fillPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint sheenPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint rimPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint iconPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+
+        CouiCircularGlassActionButton(Context ctx, int iconId, String contentDesc, boolean isDark, Runnable onAction) {
+            super(ctx);
+            this.iconId = iconId;
+            this.isDark = isDark;
+            this.onAction = onAction;
+            setClickable(true);
+            setFocusable(true);
+            setContentDescription(contentDesc);
+            setElevation(dpF(ctx, 7f));
+            if (Build.VERSION.SDK_INT >= 28) {
+                setOutlineSpotShadowColor(isDark ? 0x55000000 : 0x26000000);
+                setOutlineAmbientShadowColor(isDark ? 0x33000000 : 0x16000000);
+            }
+            setOutlineProvider(new ViewOutlineProvider() {
+                @Override
+                public void getOutline(View view, Outline outline) {
+                    int d = Math.min(view.getWidth(), view.getHeight());
+                    if (d > 0) {
+                        outline.setOval(0, 0, d, d);
+                        outline.setAlpha(1.0f);
+                    }
+                }
+            });
+            setClipToOutline(false);
+            rimPaint.setStyle(Paint.Style.STROKE);
+            rimPaint.setStrokeWidth(dpF(ctx, 0.9f));
+        }
+
+        void setDarkMode(boolean dark) {
+            if (this.isDark != dark) {
+                this.isDark = dark;
+                if (Build.VERSION.SDK_INT >= 28) {
+                    setOutlineSpotShadowColor(dark ? 0x55000000 : 0x26000000);
+                    setOutlineAmbientShadowColor(dark ? 0x33000000 : 0x16000000);
+                }
+                invalidate();
+            }
+        }
+
+        @Override
+        protected void onDraw(Canvas canvas) {
+            super.onDraw(canvas);
+            int w = getWidth();
+            int h = getHeight();
+            if (w <= 0 || h <= 0) return;
+            float cx = w * 0.5f;
+            float cy = h * 0.5f;
+            float r = Math.min(w, h) * 0.5f - dpF(getContext(), 0.6f);
+
+            fillPaint.setStyle(Paint.Style.FILL);
+            fillPaint.setColor(isDark ? 0xD8242426 : 0xEBFFFFFF);
+            canvas.drawCircle(cx, cy, r, fillPaint);
+
+            sheenPaint.setShader(new LinearGradient(
+                    0f, 0f, w * 0.7f, h,
+                    isDark
+                            ? new int[]{0x2EFFFFFF, 0x0AFFFFFF, 0x16000000}
+                            : new int[]{0x66FFFFFF, 0x18FFFFFF, 0x14DCE3EE},
+                    new float[]{0f, 0.52f, 1f},
+                    Shader.TileMode.CLAMP));
+            canvas.drawCircle(cx, cy, r, sheenPaint);
+
+            rimPaint.setShader(new LinearGradient(
+                    0f, 0f, w, h,
+                    isDark
+                            ? new int[]{0x68FFFFFF, 0x1CFFFFFF, 0x42FFFFFF}
+                            : new int[]{0xFFFFFFFF, 0x26C2CBD8, 0xCCFFFFFF},
+                    new float[]{0f, 0.5f, 1f},
+                    Shader.TileMode.CLAMP));
+            canvas.drawCircle(cx, cy, r, rimPaint);
+
+            iconPaint.setStyle(Paint.Style.FILL);
+            iconPaint.setColor(isDark ? 0xE6FFFFFF : 0xFF191919);
+            FluentIcons.drawCentered(canvas, iconId, cx, cy, dpF(getContext(), 20f), iconPaint);
+        }
+
+        @Override
+        public boolean performClick() {
+            boolean handled = super.performClick();
+            if (onAction != null) {
+                onAction.run();
+                return true;
+            }
+            return handled;
+        }
+
+        @Override
+        public boolean onTouchEvent(MotionEvent event) {
+            switch (event.getActionMasked()) {
+                case MotionEvent.ACTION_DOWN:
+                    animate().scaleX(0.90f).scaleY(0.90f).setDuration(110L).start();
+                    return true;
+                case MotionEvent.ACTION_UP:
+                    animate().scaleX(1f).scaleY(1f).setDuration(230L)
+                            .setInterpolator(new OvershootInterpolator(1.25f)).start();
+                    performClick();
+                    return true;
+                case MotionEvent.ACTION_CANCEL:
+                    animate().scaleX(1f).scaleY(1f).setDuration(180L).start();
+                    return true;
+            }
+            return super.onTouchEvent(event);
+        }
+    }
+
+    private static final class CouiDownloadsHeaderView extends FrameLayout {
+        final LinearLayout titleBlock;
+        final TextView titleTv;
+        final TextView storageTv;
+        final LinearLayout btnRow;
+        final CouiCircularGlassActionButton closeBtn;
+        final CouiCircularGlassActionButton searchBtn;
+        final CouiCircularGlassActionButton settingsBtn;
+        private boolean isDark;
+        private int canvasCol;
+        private GradientDrawable btnRowFade;
+
+        CouiDownloadsHeaderView(final Activity activity, final ViewGroup toolbar, boolean dark, int canvasCol) {
+            super(activity);
+            this.isDark = dark;
+            this.canvasCol = canvasCol;
+            setTag(TAG_COUI_DL_HEADER);
+            setClipChildren(false);
+            setClipToPadding(false);
+            setClickable(false);
+            setFocusable(false);
+
+            // Scrollable expanded title + storage details block (1:1 with obreeze-settings.png)
+            titleBlock = new LinearLayout(activity);
+            titleBlock.setOrientation(LinearLayout.VERTICAL);
+            titleBlock.setClipChildren(false);
+            titleBlock.setClipToPadding(false);
+            titleBlock.setClickable(false);
+            titleBlock.setFocusable(false);
+            // Leave room for the 40dp button row + 10dp top pad + 26dp generous COUI breathing space
+            titleBlock.setPadding(dp(activity, 18), dp(activity, 76), dp(activity, 18), dp(activity, 10));
+
+            titleTv = new TextView(activity);
+            titleTv.setText("Downloads");
+            titleTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 33f);
+            titleTv.setIncludeFontPadding(false);
+            titleTv.setSingleLine(true);
+            if (Build.VERSION.SDK_INT >= 28) {
+                titleTv.setTypeface(Typeface.create(Typeface.SANS_SERIF, 650, false));
+            } else {
+                titleTv.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+            }
+            titleBlock.addView(titleTv, new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+            storageTv = new TextView(activity);
+            storageTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
+            storageTv.setIncludeFontPadding(false);
+            storageTv.setSingleLine(true);
+            storageTv.setEllipsize(TextUtils.TruncateAt.END);
+            storageTv.setVisibility(View.GONE);
+            LinearLayout.LayoutParams stLp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            stLp.topMargin = dp(activity, 6);
+            titleBlock.addView(storageTv, stLp);
+
+            addView(titleBlock, new FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP));
+
+            // Pinned top-left circular COUI glass buttons in exact order: [ X ] [ Search ] [ Settings ]
+            btnRow = new LinearLayout(activity);
+            btnRow.setOrientation(LinearLayout.HORIZONTAL);
+            btnRow.setGravity(Gravity.CENTER_VERTICAL | Gravity.START);
+            btnRow.setClipChildren(false);
+            btnRow.setClipToPadding(false);
+            btnRow.setPadding(dp(activity, 16), dp(activity, 10), dp(activity, 16), dp(activity, 8));
+
+            int btnSz = dp(activity, 40);
+            int btnGap = dp(activity, 12);
+            closeBtn = new CouiCircularGlassActionButton(activity, FluentIcons.DISMISS, "Close", dark, new Runnable() {
+                @Override public void run() { triggerDownloadToolbarMenu(activity, toolbar, ID_CLOSE_MENU, true); }
+            });
+            searchBtn = new CouiCircularGlassActionButton(activity, FluentIcons.SEARCH_REGULAR, "Search", dark, new Runnable() {
+                @Override public void run() { triggerDownloadToolbarMenu(activity, toolbar, ID_SEARCH_MENU, false); }
+            });
+            settingsBtn = new CouiCircularGlassActionButton(activity, FluentIcons.SETTINGS, "Settings", dark, new Runnable() {
+                @Override public void run() { triggerDownloadToolbarMenu(activity, toolbar, ID_SETTINGS_MENU, false); }
+            });
+
+            btnRow.addView(closeBtn, new LinearLayout.LayoutParams(btnSz, btnSz));
+            LinearLayout.LayoutParams sLp = new LinearLayout.LayoutParams(btnSz, btnSz);
+            sLp.setMarginStart(btnGap);
+            btnRow.addView(searchBtn, sLp);
+            LinearLayout.LayoutParams gLp = new LinearLayout.LayoutParams(btnSz, btnSz);
+            gLp.setMarginStart(btnGap);
+            btnRow.addView(settingsBtn, gLp);
+
+            addView(btnRow, new FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP));
+
+            applyColors(dark, canvasCol);
+        }
+
+        void applyColors(boolean dark, int canvasCol) {
+            this.isDark = dark;
+            this.canvasCol = canvasCol;
+            titleTv.setTextColor(dark ? 0xF2FFFFFF : 0xFF191919);
+            storageTv.setTextColor(dark ? 0xFFA1A1A6 : 0xFF6E6E73);
+            closeBtn.setDarkMode(dark);
+            searchBtn.setDarkMode(dark);
+            settingsBtn.setDarkMode(dark);
+            // Smooth top canvas fade behind pinned circular buttons — transparent at scroll top, fades in on scroll
+            btnRowFade = new GradientDrawable(
+                    GradientDrawable.Orientation.TOP_BOTTOM,
+                    new int[]{canvasCol, canvasCol, canvasCol & 0x00FFFFFF});
+            btnRowFade.setAlpha(0);
+            btnRow.setBackground(btnRowFade);
+        }
+
+        void setStorageSummaryText(CharSequence text) {
+            if (text == null) return;
+            String s = text.toString().trim();
+            if (s.isEmpty()) return;
+            if (!s.equals(storageTv.getText().toString()) || storageTv.getVisibility() != View.VISIBLE) {
+                storageTv.setText(s);
+                storageTv.setVisibility(View.VISIBLE);
+            }
+        }
+
+        void updateScrollOffset(int scrollPx) {
+            int s = Math.max(0, scrollPx);
+            float maxShift = Math.max(1f, dpF(getContext(), 92f));
+            float shift = Math.min(s, maxShift);
+            titleBlock.setTranslationY(-shift);
+            float fadeDist = Math.max(1f, dpF(getContext(), 56f));
+            float alpha = Math.max(0f, Math.min(1f, 1f - (s / fadeDist)));
+            titleBlock.setAlpha(alpha);
+            if (btnRowFade != null) {
+                btnRowFade.setAlpha(Math.round(255f * (1f - alpha)));
+            }
+        }
+    }
 
     /**
      * Hooked from DownloadActivity.s1(Profile) right after setContentView(v0).
@@ -492,9 +761,245 @@ public final class CouiDownloadAndArchiveEnhancer {
         apply.run();
         root.post(apply);
         root.postDelayed(apply, 180L);
+        root.postDelayed(apply, 450L);
     }
 
-    private static void styleDownloadActivityNow(final Activity activity, View root) {
+    private static boolean isDownloadToolbarInteractiveMode(ViewGroup tb) {
+        if (tb == null) return false;
+        View sv = tb.findViewById(ID_SEARCH_VIEW);
+        if (sv != null && sv.getVisibility() == View.VISIBLE) return true;
+        View sel = tb.findViewById(ID_SELECTION_MODE_NUMBER);
+        if (sel != null && sel.getVisibility() == View.VISIBLE) return true;
+        return false;
+    }
+
+    private static void triggerDownloadToolbarMenu(Activity activity, ViewGroup tb, int menuId, boolean isClose) {
+        try {
+            if (tb != null) {
+                // 1. Direct ActionMenuItemView click (runs full SelectableListToolbar handler!)
+                View itemV = tb.findViewById(menuId);
+                if (itemV != null && itemV.isClickable()) {
+                    itemV.performClick();
+                    return;
+                }
+                // 2. Menu.performIdentifierAction
+                Menu menu = findToolbarMenu(tb);
+                if (menu != null) {
+                    if (menu.performIdentifierAction(menuId, 0)) {
+                        return;
+                    }
+                    // 3. Direct Toolbar OnMenuItemClickListener invocation (R8-safe)
+                    MenuItem mi = menu.findItem(menuId);
+                    if (mi != null) {
+                        Class<?> cls = tb.getClass();
+                        while (cls != null && cls != ViewGroup.class && cls != Object.class) {
+                            for (Field f : cls.getDeclaredFields()) {
+                                f.setAccessible(true);
+                                Object val = f.get(tb);
+                                if (val == null || val == tb) continue;
+                                for (Method m : val.getClass().getMethods()) {
+                                    if (m.getParameterTypes().length == 1
+                                            && m.getParameterTypes()[0] == MenuItem.class
+                                            && m.getReturnType() == boolean.class
+                                            && !"performShortcut".equals(m.getName())) {
+                                        try {
+                                            Object res = m.invoke(val, mi);
+                                            if (Boolean.TRUE.equals(res)) return;
+                                        } catch (Throwable ignored) {}
+                                    }
+                                }
+                            }
+                            cls = cls.getSuperclass();
+                        }
+                        // 4. DownloadHomeToolbar itself implements OnMenuItemClickListener
+                        for (Method m : tb.getClass().getMethods()) {
+                            if (m.getParameterTypes().length == 1
+                                    && m.getParameterTypes()[0] == MenuItem.class
+                                    && m.getReturnType() == boolean.class) {
+                                try {
+                                    Object res = m.invoke(tb, mi);
+                                    if (Boolean.TRUE.equals(res)) return;
+                                } catch (Throwable ignored) {}
+                            }
+                        }
+                    }
+                }
+            }
+        } catch (Throwable t) {
+            Log.w(TAG, "triggerDownloadToolbarMenu err", t);
+        }
+        if (isClose && activity != null) {
+            try { activity.finish(); } catch (Throwable ignored) {}
+        }
+    }
+
+    private static int readRecyclerScrollY(View rv) {
+        if (rv == null) return 0;
+        // If list cannot scroll up (already at top) OR cannot scroll at all (short list), scroll offset is strictly 0!
+        if (!rv.canScrollVertically(-1)) {
+            return 0;
+        }
+        // Check first visible child relative to rv.getPaddingTop() — immune to clipToPadding=false offset bias!
+        if (rv instanceof ViewGroup) {
+            ViewGroup rvg = (ViewGroup) rv;
+            int padTop = rv.getPaddingTop();
+            int firstVisibleTop = Integer.MAX_VALUE;
+            for (int i = 0; i < rvg.getChildCount(); i++) {
+                View ch = rvg.getChildAt(i);
+                if (ch != null && ch.getVisibility() == View.VISIBLE && ch.getHeight() > 0) {
+                    firstVisibleTop = Math.min(firstVisibleTop, ch.getTop());
+                }
+            }
+            if (firstVisibleTop != Integer.MAX_VALUE) {
+                if (firstVisibleTop >= padTop - 4) {
+                    return 0;
+                }
+                return Math.max(0, padTop - firstVisibleTop);
+            }
+        }
+        return 0;
+    }
+
+    private static void watchStorageSummaryText(final TextView storTv, final CouiDownloadsHeaderView header,
+                                                final Runnable onUpdated) {
+        if (storTv == null || header == null) return;
+        header.setStorageSummaryText(storTv.getText());
+        if (!TAG_STORAGE_WATCHED.equals(storTv.getTag(ID_DOWNLOAD_STORAGE_SUMMARY))) {
+            storTv.setTag(ID_DOWNLOAD_STORAGE_SUMMARY, TAG_STORAGE_WATCHED);
+            storTv.addTextChangedListener(new android.text.TextWatcher() {
+                @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
+                @Override public void onTextChanged(CharSequence s, int start, int before, int count) {}
+                @Override public void afterTextChanged(android.text.Editable s) {
+                    header.setStorageSummaryText(s);
+                    if (onUpdated != null) onUpdated.run();
+                }
+            });
+        }
+    }
+
+    private static void syncDownloadHeaderLayout(Activity activity, View root, ViewGroup tb,
+                                                 CouiDownloadsHeaderView header, View rv,
+                                                 boolean dark, int canvasCol, int textPrimary, int textSecondary) {
+        if (root == null || header == null) return;
+        boolean interactiveMode = isDownloadToolbarInteractiveMode(tb);
+
+        // Hide ALL dividers & toolbar drop shadows unconditionally (ZERO dividers anywhere in header!)
+        View divider = root.findViewById(ID_DOWNLOAD_HOME_DIVIDER);
+        if (divider != null) {
+            divider.setVisibility(View.GONE);
+            ViewGroup.LayoutParams dlp = divider.getLayoutParams();
+            if (dlp != null && dlp.height != 0) {
+                dlp.height = 0;
+                divider.setLayoutParams(dlp);
+            }
+        }
+        View shadow = root.findViewById(ID_DOWNLOAD_FADING_SHADOW);
+        if (shadow != null && shadow.getVisibility() != View.GONE) {
+            shadow.setVisibility(View.GONE);
+        }
+        View tbBg = root.findViewById(ID_DOWNLOAD_TOOLBAR_BG);
+
+        // Compute exact top inset so header aligns cleanly below the status bar (never double-padded!)
+        int[] rootLoc = new int[2];
+        root.getLocationOnScreen(rootLoc);
+        int sb = getStatusBarHeight(activity, root);
+        int topInset = Math.max(0, sb - rootLoc[1]);
+        if (header.getLayoutParams() instanceof ViewGroup.MarginLayoutParams) {
+            ViewGroup.MarginLayoutParams hlp = (ViewGroup.MarginLayoutParams) header.getLayoutParams();
+            if (hlp.topMargin != topInset) {
+                hlp.topMargin = topInset;
+                header.setLayoutParams(hlp);
+            }
+        }
+
+        if (interactiveMode) {
+            // Search or Multi-Select active: hide COUI expanded header, show styled Chromium search/selection toolbar
+            if (header.getVisibility() != View.GONE) {
+                header.setVisibility(View.GONE);
+            }
+            if (tb != null) {
+                tb.setVisibility(View.VISIBLE);
+                tb.setAlpha(1f);
+                tb.setBackgroundColor(canvasCol);
+                tb.setElevation(0f);
+                if (tbBg != null) {
+                    tbBg.setVisibility(View.VISIBLE);
+                    tbBg.setBackgroundColor(canvasCol);
+                }
+                styleDownloadToolbarTitleAndMenu(activity, tb, textPrimary);
+                View searchEt = tb.findViewById(ID_SEARCH_TEXT);
+                if (searchEt instanceof TextView) {
+                    ((TextView) searchEt).setTextColor(textPrimary);
+                    ((TextView) searchEt).setHintTextColor(textSecondary);
+                }
+                View clearBtn = tb.findViewById(ID_SEARCH_CLEAR_BTN);
+                if (clearBtn instanceof ImageView) {
+                    ((ImageView) clearBtn).setImageTintList(null);
+                    ((ImageView) clearBtn).setImageDrawable(
+                            new FluentIcons.FluentDrawable(activity, FluentIcons.DISMISS, 20f, textSecondary));
+                }
+            }
+            if (rv != null) {
+                int wantTop = dp(activity, 8);
+                if (rv.getPaddingTop() != wantTop) {
+                    rv.setPadding(dp(activity, 10), wantTop, dp(activity, 10), dp(activity, 24));
+                }
+            }
+        } else {
+            // Normal Downloads mode: show 1:1 COUI Settings header ([X][Search][Settings] + breathing space + Downloads + storage)
+            if (header.getVisibility() != View.VISIBLE) {
+                header.setVisibility(View.VISIBLE);
+            }
+            header.setTranslationZ(dpF(activity, 8f));
+            header.bringToFront();
+            if (tb != null) {
+                tb.setVisibility(View.INVISIBLE);
+                tb.setAlpha(0f);
+                tb.setBackgroundColor(Color.TRANSPARENT);
+                tb.setElevation(0f);
+                if (tb.getParent() instanceof View) {
+                    View p = (View) tb.getParent();
+                    p.setBackgroundColor(Color.TRANSPARENT);
+                    p.setElevation(0f);
+                }
+            }
+            if (tbBg != null) {
+                tbBg.setVisibility(View.INVISIBLE);
+            }
+            // Measure header height and pad RecyclerView cleanly right below it (ZERO overlap, ZERO dead gap!)
+            int hdrH = header.getHeight();
+            if (hdrH <= dp(activity, 40)) {
+                int wSpec = View.MeasureSpec.makeMeasureSpec(
+                        root.getWidth() > 0 ? root.getWidth() : activity.getResources().getDisplayMetrics().widthPixels,
+                        View.MeasureSpec.EXACTLY);
+                header.measure(wSpec, View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED));
+                hdrH = header.getMeasuredHeight();
+            }
+            if (rv != null && hdrH > dp(activity, 40)) {
+                int[] rvLoc = new int[2];
+                rv.getLocationOnScreen(rvLoc);
+                int rvTopInRoot = (root.getWidth() > 0 && rv.getWidth() > 0) ? (rvLoc[1] - rootLoc[1]) : 0;
+                int headerBottomInRoot = topInset + hdrH;
+                int wantTop = Math.max(dp(activity, 8), headerBottomInRoot - rvTopInRoot);
+                if (Math.abs(rv.getPaddingTop() - wantTop) > 2) {
+                    rv.setPadding(dp(activity, 10), wantTop, dp(activity, 10), dp(activity, 24));
+                    if (rv instanceof ViewGroup) {
+                        ((ViewGroup) rv).setClipToPadding(false);
+                    }
+                    // Ensure RecyclerView starts cleanly at top when paddingTop expands on first layout
+                    try {
+                        Method mScroll = rv.getClass().getMethod("scrollToPosition", int.class);
+                        mScroll.invoke(rv, 0);
+                    } catch (Throwable ignored) {}
+                    header.updateScrollOffset(0);
+                } else {
+                    header.updateScrollOffset(readRecyclerScrollY(rv));
+                }
+            }
+        }
+    }
+
+    private static void styleDownloadActivityNow(final Activity activity, final View root) {
         final boolean dark = isDark(activity);
         final int canvasCol = CouiThemeBridge.getCanvasColor(dark);
         final int cardCol = CouiThemeBridge.getCardColor(dark);
@@ -510,58 +1015,133 @@ public final class CouiDownloadAndArchiveEnhancer {
         }
         root.setBackgroundColor(canvasCol);
 
-        // 2. Style DownloadHomeToolbar matching titanium-settings.png + Fluent Settings/Search/Close icons!
+        // 2. Locate DownloadHomeToolbar & RecyclerView
         View tbView = root.findViewById(ID_DOWNLOAD_TOOLBAR);
         if (tbView == null) tbView = findToolbarLike(root);
-        if (tbView instanceof ViewGroup) {
-            ViewGroup tb = (ViewGroup) tbView;
-            tb.setBackgroundColor(canvasCol);
-            tb.setElevation(0f);
-            ViewParent p = tb.getParent();
-            if (p instanceof View) {
-                ((View) p).setBackgroundColor(canvasCol);
-                ((View) p).setElevation(0f);
+        final ViewGroup tb = (tbView instanceof ViewGroup) ? (ViewGroup) tbView : null;
+        final View rv = root.findViewById(ID_DOWNLOAD_HOME_RV);
+
+        // 3. Create or update our 1:1 COUI Settings-style Downloads header overlay inside root
+        CouiDownloadsHeaderView existingHdr = null;
+        View tagged = root.findViewWithTag(TAG_COUI_DL_HEADER);
+        if (tagged instanceof CouiDownloadsHeaderView) {
+            existingHdr = (CouiDownloadsHeaderView) tagged;
+            existingHdr.applyColors(dark, canvasCol);
+        } else if (root instanceof ViewGroup) {
+            existingHdr = new CouiDownloadsHeaderView(activity, tb, dark, canvasCol);
+            FrameLayout.LayoutParams flp = new FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP);
+            ((ViewGroup) root).addView(existingHdr, flp);
+        }
+        final CouiDownloadsHeaderView header = existingHdr;
+
+        // Watch toolbar layout/visibility transitions (Search / Selection mode toggles) cleanly
+        if (tb != null && !TAG_COUI_DL_TB_WATCHED.equals(tb.getTag(ID_DOWNLOAD_TOOLBAR))) {
+            tb.setTag(ID_DOWNLOAD_TOOLBAR, TAG_COUI_DL_TB_WATCHED);
+            final Runnable syncRun = new Runnable() {
+                @Override public void run() {
+                    boolean d = isDark(activity);
+                    int cCol = CouiThemeBridge.getCanvasColor(d);
+                    int tp = d ? 0xF2FFFFFF : 0xFF141414;
+                    int ts = d ? 0xFFA1A1A6 : 0xFF6E6E73;
+                    if (header != null) header.applyColors(d, cCol);
+                    syncDownloadHeaderLayout(activity, root, tb, header, rv, d, cCol, tp, ts);
+                }
+            };
+            tb.addOnLayoutChangeListener(new View.OnLayoutChangeListener() {
+                @Override
+                public void onLayoutChange(View v, int l, int t, int r, int b, int ol, int ot, int orr, int ob) {
+                    syncRun.run();
+                }
+            });
+            View sv = tb.findViewById(ID_SEARCH_VIEW);
+            if (sv != null) {
+                sv.addOnLayoutChangeListener(new View.OnLayoutChangeListener() {
+                    @Override
+                    public void onLayoutChange(View v, int l, int t, int r, int b, int ol, int ot, int orr, int ob) {
+                        syncRun.run();
+                    }
+                });
             }
-            int hPad = dp(activity, 8);
-            tb.setPadding(hPad, dp(activity, 6), hPad, dp(activity, 4));
-            styleDownloadToolbarTitleAndMenu(activity, tb, textPrimary);
+            if (header != null) {
+                header.addOnLayoutChangeListener(new View.OnLayoutChangeListener() {
+                    @Override
+                    public void onLayoutChange(View v, int l, int t, int r, int b, int ol, int ot, int orr, int ob) {
+                        if ((b - t) != (ob - ot)) syncRun.run();
+                    }
+                });
+            }
         }
 
-        View divider = root.findViewById(ID_DOWNLOAD_HOME_DIVIDER);
-        if (divider != null) {
-            divider.setBackgroundColor(hairline);
-        }
+        // Capture any top-level or nested storage summary view anywhere in root
         View summary = root.findViewById(ID_DOWNLOAD_STORAGE_SUMMARY);
         if (summary instanceof TextView) {
-            ((TextView) summary).setTextColor(textSecondary);
-            summary.setBackgroundColor(canvasCol);
+            watchStorageSummaryText((TextView) summary, header, new Runnable() {
+                @Override public void run() {
+                    syncDownloadHeaderLayout(activity, root, tb, header, rv, dark, canvasCol, textPrimary, textSecondary);
+                }
+            });
+            collapseStockDownloadHeaderItem(summary);
+            if (summary.getParent() instanceof View && ((View) summary.getParent()).getId() == 0x7f010319) {
+                View p = (View) summary.getParent();
+                p.setPadding(0, 0, 0, 0);
+                collapseStockDownloadHeaderItem(p);
+                if (p.getParent() instanceof View && ((View) p.getParent()).getParent() == rv) {
+                    collapseStockDownloadHeaderItem((View) p.getParent());
+                }
+            }
         }
 
-        // 3. RecyclerView canvas + rounded 17dp image thumbnails with 1px hairline border!
-        View rv = root.findViewById(ID_DOWNLOAD_HOME_RV);
+        // 4. RecyclerView transparent canvas (root already paints canvasCol so RV never covers header!),
+        //    smooth scroll title fade, collapse duplicate storage/divider rows, 17dp rounded thumbs
         if (rv instanceof ViewGroup) {
-            rv.setBackgroundColor(canvasCol);
+            rv.setBackgroundColor(Color.TRANSPARENT);
+            if (rv.getParent() instanceof View && rv.getParent() != root) {
+                ((View) rv.getParent()).setBackgroundColor(Color.TRANSPARENT);
+            }
             final ViewGroup rvg = (ViewGroup) rv;
             rvg.setClipToPadding(false);
-            if (rvg.getPaddingLeft() < dp(activity, 10)) {
-                rvg.setPadding(dp(activity, 10), dp(activity, 4), dp(activity, 10), dp(activity, 24));
+            if (Build.VERSION.SDK_INT >= 23 && header != null) {
+                rv.setOnScrollChangeListener(new View.OnScrollChangeListener() {
+                    @Override
+                    public void onScrollChange(View v, int sx, int sy, int osx, int osy) {
+                        header.updateScrollOffset(readRecyclerScrollY(v));
+                    }
+                });
             }
             rvg.setOnHierarchyChangeListener(new ViewGroup.OnHierarchyChangeListener() {
                 @Override
                 public void onChildViewAdded(View parent, final View child) {
-                    styleDownloadHomeChild(activity, child, dark, canvasCol, cardCol, textPrimary, textSecondary, hairline);
+                    styleDownloadHomeChild(activity, child, header, root, tb, rv, dark, canvasCol, cardCol, textPrimary, textSecondary, hairline);
                     child.post(new Runnable() {
                         @Override
                         public void run() {
-                            styleDownloadHomeChild(activity, child, dark, canvasCol, cardCol, textPrimary, textSecondary, hairline);
+                            styleDownloadHomeChild(activity, child, header, root, tb, rv, dark, canvasCol, cardCol, textPrimary, textSecondary, hairline);
                         }
                     });
                 }
                 @Override public void onChildViewRemoved(View parent, View child) {}
             });
             for (int i = 0; i < rvg.getChildCount(); i++) {
-                styleDownloadHomeChild(activity, rvg.getChildAt(i), dark, canvasCol, cardCol, textPrimary, textSecondary, hairline);
+                styleDownloadHomeChild(activity, rvg.getChildAt(i), header, root, tb, rv, dark, canvasCol, cardCol, textPrimary, textSecondary, hairline);
             }
+        }
+
+        // 5. Bring COUI header above RecyclerView and sync exact layout immediately
+        if (header != null) {
+            header.bringToFront();
+            syncDownloadHeaderLayout(activity, root, tb, header, rv, dark, canvasCol, textPrimary, textSecondary);
+        }
+    }
+
+    private static void collapseStockDownloadHeaderItem(View v) {
+        if (v == null) return;
+        v.setVisibility(View.GONE);
+        v.setPadding(0, 0, 0, 0);
+        ViewGroup.LayoutParams lp = v.getLayoutParams();
+        if (lp != null && lp.height != 0) {
+            lp.height = 0;
+            v.setLayoutParams(lp);
         }
     }
 
@@ -658,37 +1238,98 @@ public final class CouiDownloadAndArchiveEnhancer {
         return null;
     }
 
-    private static void styleDownloadHomeChild(Context ctx, View child, boolean dark,
-                                               int canvasCol, int cardCol,
+    private static void styleDownloadHomeChild(Activity activity, View child,
+                                               CouiDownloadsHeaderView header, View root, ViewGroup tb, View rv,
+                                               boolean dark, int canvasCol, int cardCol,
                                                int textPrimary, int textSecondary, int hairline) {
         if (child == null) return;
+        // Hide any stock header divider inside RV items (ZERO dividers anywhere in Downloads header!)
+        View itemDiv = child.findViewById(ID_DOWNLOAD_HOME_DIVIDER);
+        if (itemDiv != null) {
+            collapseStockDownloadHeaderItem(itemDiv);
+        }
+        // Mirror stock storage summary ("Using xx MB of xxx GB") into our COUI expanded header & collapse duplicate row!
+        View storView = (child.getId() == ID_DOWNLOAD_STORAGE_SUMMARY) ? child : child.findViewById(ID_DOWNLOAD_STORAGE_SUMMARY);
+        if (storView instanceof TextView) {
+            if (header != null) {
+                watchStorageSummaryText((TextView) storView, header, new Runnable() {
+                    @Override public void run() {
+                        syncDownloadHeaderLayout(activity, root, tb, header, rv, dark, canvasCol, textPrimary, textSecondary);
+                    }
+                });
+                syncDownloadHeaderLayout(activity, root, tb, header, rv, dark, canvasCol, textPrimary, textSecondary);
+            }
+            collapseStockDownloadHeaderItem(child);
+            return;
+        }
+        // Collapse empty res/N7.xml content_container wrapper (id=0x7f010319) so no stray 16dp gap sits above date header
+        View contWrap = child.findViewById(0x7f010319);
+        if (contWrap != null && child.findViewById(ID_THUMBNAIL) == null) {
+            TextView tvInWrap = findTextContaining(contWrap, "Using ");
+            if (tvInWrap != null && header != null) {
+                watchStorageSummaryText(tvInWrap, header, new Runnable() {
+                    @Override public void run() {
+                        syncDownloadHeaderLayout(activity, root, tb, header, rv, dark, canvasCol, textPrimary, textSecondary);
+                    }
+                });
+            }
+            contWrap.setPadding(0, 0, 0, 0);
+            collapseStockDownloadHeaderItem(contWrap);
+            collapseStockDownloadHeaderItem(child);
+            return;
+        }
+        // Collapse standalone 1dp divider items if present
+        ViewGroup.LayoutParams clp = child.getLayoutParams();
+        if (child.getId() == ID_DOWNLOAD_HOME_DIVIDER
+                || ((child.getClass() == View.class || child instanceof ImageView)
+                    && child.findViewById(ID_THUMBNAIL) == null
+                    && ((child.getHeight() > 0 && child.getHeight() <= dp(activity, 2))
+                        || (clp != null && clp.height > 0 && clp.height <= dp(activity, 2))))) {
+            collapseStockDownloadHeaderItem(child);
+            return;
+        }
+
         // Look for thumbnail ImageView (0x7f010d94) or large image tile inside DownloadHome RecyclerView
         View thumb = child.findViewById(ID_THUMBNAIL);
         if (thumb != null) {
-            applyRoundedThumbnail(ctx, thumb, 17f, hairline);
+            applyRoundedThumbnail(activity, thumb, 17f, hairline);
             // If this is a pure image grid tile (thumbnail fills most of the item), round the item container too!
             if (child.getWidth() > 0 && thumb.getWidth() >= child.getWidth() * 0.7f) {
-                applyRoundedThumbnail(ctx, child, 17f, hairline);
+                applyRoundedThumbnail(activity, child, 17f, hairline);
             } else if (child instanceof ViewGroup && !(child instanceof TextView)) {
                 // Standard file/list download row: clean COUI rounded card surface
-                child.setBackground(makeCouiCard(ctx, cardCol, 18f, hairline));
+                child.setBackground(makeCouiCard(activity, cardCol, 18f, hairline));
             }
         } else {
             // Storage summary / date section header ("Using 7.49 MB...", "Yesterday - Dec 13, 2026")
             if (child instanceof TextView) {
                 TextView tv = (TextView) child;
                 String s = tv.getText() != null ? tv.getText().toString() : "";
-                tv.setTextColor(s.startsWith("Using ") ? textSecondary : textPrimary);
+                if (s.startsWith("Using ") && header != null) {
+                    header.setStorageSummaryText(s);
+                    collapseStockDownloadHeaderItem(child);
+                    syncDownloadHeaderLayout(activity, root, tb, header, rv, dark, canvasCol, textPrimary, textSecondary);
+                    return;
+                }
+                tv.setTextColor(textPrimary);
                 child.setBackgroundColor(canvasCol);
             } else if (child instanceof ViewGroup) {
                 ViewGroup vg = (ViewGroup) child;
                 for (int i = 0; i < vg.getChildCount(); i++) {
                     View sub = vg.getChildAt(i);
-                    if (sub.getId() == ID_THUMBNAIL || sub.getClass().getName().contains("AsyncImageView")) {
-                        applyRoundedThumbnail(ctx, sub, 17f, hairline);
+                    if (sub.getId() == ID_DOWNLOAD_HOME_DIVIDER) {
+                        collapseStockDownloadHeaderItem(sub);
+                    } else if (sub.getId() == ID_THUMBNAIL || sub.getClass().getName().contains("AsyncImageView")) {
+                        applyRoundedThumbnail(activity, sub, 17f, hairline);
                     } else if (sub instanceof TextView) {
                         String s = ((TextView) sub).getText() != null ? ((TextView) sub).getText().toString() : "";
-                        ((TextView) sub).setTextColor(s.startsWith("Using ") ? textSecondary : textPrimary);
+                        if (s.startsWith("Using ") && header != null) {
+                            header.setStorageSummaryText(s);
+                            collapseStockDownloadHeaderItem(sub);
+                            syncDownloadHeaderLayout(activity, root, tb, header, rv, dark, canvasCol, textPrimary, textSecondary);
+                        } else {
+                            ((TextView) sub).setTextColor(textPrimary);
+                        }
                     }
                 }
             }

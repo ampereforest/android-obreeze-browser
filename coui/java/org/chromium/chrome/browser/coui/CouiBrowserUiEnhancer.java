@@ -39,6 +39,7 @@ import android.graphics.Typeface;
 import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.InsetDrawable;
 import android.graphics.drawable.LayerDrawable;
 import android.graphics.drawable.RippleDrawable;
 import android.graphics.drawable.StateListDrawable;
@@ -5594,9 +5595,11 @@ public final class CouiBrowserUiEnhancer {
     private static final int ID_PAGE_INFO_ROW_ICON = 0x7f01095d;
     private static final int ID_PAGE_INFO_ROW_TITLE = 0x7f01095f;
     private static final int ID_PAGE_INFO_ROW_SUBTITLE = 0x7f01095e;
+    private static final int ID_PAGE_INFO_ROW_WRAPPER = 0x7f010960;
     private static final int ID_PAGE_INFO_DIVIDER = 0x7f010957;
 
     private static final String PAGE_INFO_STYLED_TAG = "coui_page_info_styled";
+    private static final String PAGE_INFO_DIVIDER_TAG = "coui_page_info_div_styled";
     // Exact ColorOS 17 OplusScreenRecorder coui_bottom_dialog_enter (0x7f01000c) & coui_ease (0x7f010032) curves
     private static final PathInterpolator COUI_SHEET_ENTER_INTERP = new PathInterpolator(0.30f, 0.0f, 0.10f, 1.0f);
     private static final PathInterpolator COUI_SHEET_EXIT_INTERP = new PathInterpolator(0.33f, 0.0f, 0.67f, 1.0f);
@@ -5632,29 +5635,22 @@ public final class CouiBrowserUiEnhancer {
                         anchorBottomPx = loc[1] + nav.cachedControlContainer.getHeight() - dp(ctx, 8);
                     }
                 }
-                final int cardTopY = anchorBottomPx + dp(ctx, 10);
+                final int cardTopY = anchorBottomPx + dp(ctx, 12);
 
-                // 2. Configure Dialog Window: fixed MATCH_PARENT at y=0 with windowAnimations=0 so WindowManager
-                //    NEVER relayouts the window mid-slide (eliminates 140->315 jump & blur lag on frames 0..4!)
+                // 2. Configure Dialog Window WITHOUT mutating FLAG_LAYOUT_IN_SCREEN / lp.height after show()!
+                //    Changing layout-in-screen flags post-show triggers an async 130px WindowManager relayout
+                //    mid-animation. Keeping the window anchored and offsetting scrollView.topMargin by
+                //    (cardTopY - parentLoc[1]) locks card + hardware blur pixel-for-pixel from Frame 0!
                 if (w != null) {
                     w.setWindowAnimations(0);
                     w.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
-                    w.addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND
-                            | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
-                            | WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS);
-                    w.clearFlags(WindowManager.LayoutParams.FLAG_TRANSLUCENT_STATUS);
+                    w.addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);
                     WindowManager.LayoutParams lp = w.getAttributes();
-                    lp.gravity = Gravity.TOP | Gravity.CENTER_HORIZONTAL;
-                    lp.width = WindowManager.LayoutParams.MATCH_PARENT;
-                    lp.height = WindowManager.LayoutParams.MATCH_PARENT;
-                    lp.x = 0;
-                    lp.y = 0;
                     lp.dimAmount = dark ? 0.40f : 0.22f;
                     w.setAttributes(lp);
                     View decor = w.getDecorView();
                     if (decor != null) {
                         decor.setBackground(null);
-                        decor.setPadding(0, 0, 0, 0);
                         if (decor instanceof ViewGroup) {
                             ((ViewGroup) decor).setClipChildren(false);
                             ((ViewGroup) decor).setClipToPadding(false);
@@ -5662,9 +5658,17 @@ public final class CouiBrowserUiEnhancer {
                     }
                 }
 
-                // 3. Style scrollView as ColorOS 17 floating frosted COUI card anchored strictly at topMargin = cardTopY
+                // 3. Style scrollView as ColorOS 17 floating frosted COUI card anchored strictly at screen y = cardTopY
                 final int marginH = dp(ctx, 16);
-                final float radiusPx = dpF(ctx, 24f);
+                final float radiusPx = dpF(ctx, 22f);
+                int parentTopY = 0;
+                if (scrollView.getParent() instanceof View) {
+                    int[] pl = new int[2];
+                    ((View) scrollView.getParent()).getLocationOnScreen(pl);
+                    parentTopY = pl[1];
+                }
+                final int relTopMargin = Math.max(0, cardTopY - parentTopY);
+                scrollView.setPadding(0, 0, 0, 0);
                 ViewGroup.LayoutParams slp = scrollView.getLayoutParams();
                 if (slp instanceof FrameLayout.LayoutParams) {
                     FrameLayout.LayoutParams flp = (FrameLayout.LayoutParams) slp;
@@ -5672,7 +5676,7 @@ public final class CouiBrowserUiEnhancer {
                     flp.height = ViewGroup.LayoutParams.WRAP_CONTENT;
                     flp.leftMargin = marginH;
                     flp.rightMargin = marginH;
-                    flp.topMargin = cardTopY;
+                    flp.topMargin = relTopMargin;
                     flp.bottomMargin = dp(ctx, 16);
                     scrollView.setLayoutParams(flp);
                 } else if (slp instanceof ViewGroup.MarginLayoutParams) {
@@ -5680,7 +5684,7 @@ public final class CouiBrowserUiEnhancer {
                     mlp.height = ViewGroup.LayoutParams.WRAP_CONTENT;
                     mlp.leftMargin = marginH;
                     mlp.rightMargin = marginH;
-                    mlp.topMargin = cardTopY;
+                    mlp.topMargin = relTopMargin;
                     mlp.bottomMargin = dp(ctx, 16);
                     scrollView.setLayoutParams(mlp);
                 } else {
@@ -5701,27 +5705,26 @@ public final class CouiBrowserUiEnhancer {
                     }
                 }
 
-                // 4. Exact 1:1 inverted OplusScreenRecorder top-slide-down initial state BEFORE activating blur!
-                // Clipped strictly at y = cardTopY (translationY < 0 -> clipBounds.top = -translationY) so the
-                // card & its blur layer emerge cleanly from right beneath the address bar with ZERO overlap!
-                float h = scrollView.getHeight();
-                float slideDist = (h > dp(ctx, 40)) ? Math.min(h * 0.35f, dpF(ctx, 104f)) : dpF(ctx, 96f);
+                // 4. Unclipped COUI top-down floating entrance strictly below address bar:
+                //    topMargin = anchorBottomPx + 12dp & slideDist = 12dp -> card top is ALWAYS >= anchorBottomPx
+                //    with ZERO setClipBounds slicing, keeping all 4 22dp rounded corners intact on every frame!
+                final float slideDist = dpF(ctx, 12f);
+                scrollView.setClipBounds(null);
                 scrollView.setPivotX(scrollView.getWidth() > 0 ? scrollView.getWidth() * 0.5f : dpF(ctx, 180f));
                 scrollView.setPivotY(0f);
                 scrollView.setTranslationY(-slideDist);
                 scrollView.setAlpha(0f);
-                scrollView.setScaleX(0.97f);
-                scrollView.setScaleY(0.97f);
-                applyPageInfoTopClip(scrollView);
+                scrollView.setScaleX(0.96f);
+                scrollView.setScaleY(0.96f);
 
-                boolean blurActive = setContextMenuBlurTarget(scrollView, 24f, 22);
+                boolean blurActive = setContextMenuBlurTarget(scrollView, 22f, 22);
                 int strokePx = Math.max(1, Math.round(ctx.getResources().getDisplayMetrics().density * 0.65f));
                 GradientDrawable cardBg = new GradientDrawable();
                 cardBg.setShape(GradientDrawable.RECTANGLE);
                 cardBg.setCornerRadius(radiusPx);
                 cardBg.setColor(dark
-                        ? (blurActive ? 0xC4202024 : 0xF5242428)
-                        : (blurActive ? 0xCCF8F8FA : 0xFAFFFFFF));
+                        ? (blurActive ? 0xD21E1E22 : 0xF5242428)
+                        : (blurActive ? 0xD8F8F8FA : 0xFAFFFFFF));
                 cardBg.setStroke(strokePx, dark ? 0x26FFFFFF : 0x1A000000);
                 scrollView.setBackgroundTintList(null);
                 scrollView.setBackground(cardBg);
@@ -5740,7 +5743,7 @@ public final class CouiBrowserUiEnhancer {
                 });
                 scrollView.setClipToOutline(true);
 
-                // 5. Style all Page Info rows, dividers, typography & replace 100% icons with Fluent UI
+                // 5. Style all Page Info rows, COUI inset dividers, typography & 100% Fluent UI icons
                 stylePageInfoTree(scrollView, ctx, dark);
                 if (!PAGE_INFO_STYLED_TAG.equals(scrollView.getTag())) {
                     scrollView.setTag(PAGE_INFO_STYLED_TAG);
@@ -5749,6 +5752,10 @@ public final class CouiBrowserUiEnhancer {
                         public void onLayoutChange(View v, int l, int t, int r, int b,
                                 int ol, int ot, int orr, int ob) {
                             if (v.isShown()) {
+                                if (v.getWidth() > 0) {
+                                    v.setPivotX(v.getWidth() * 0.5f);
+                                    v.setPivotY(0f);
+                                }
                                 stylePageInfoTree(v, ctx, isDarkMode(ctx));
                                 v.invalidateOutline();
                                 updateContextMenuBlur();
@@ -5766,17 +5773,19 @@ public final class CouiBrowserUiEnhancer {
 
                 ObjectAnimator ty = ObjectAnimator.ofFloat(scrollView, View.TRANSLATION_Y, -slideDist, 0f);
                 ObjectAnimator al = ObjectAnimator.ofFloat(scrollView, View.ALPHA, 0f, 1f);
-                ObjectAnimator sx = ObjectAnimator.ofFloat(scrollView, View.SCALE_X, 0.97f, 1f);
-                ObjectAnimator sy = ObjectAnimator.ofFloat(scrollView, View.SCALE_Y, 0.97f, 1f);
+                ObjectAnimator sx = ObjectAnimator.ofFloat(scrollView, View.SCALE_X, 0.96f, 1f);
+                ObjectAnimator sy = ObjectAnimator.ofFloat(scrollView, View.SCALE_Y, 0.96f, 1f);
                 ty.addUpdateListener(new ValueAnimator.AnimatorUpdateListener() {
                     @Override public void onAnimationUpdate(ValueAnimator animation) {
-                        applyPageInfoTopClip(scrollView);
+                        if (scrollView.getWidth() > 0) {
+                            scrollView.setPivotX(scrollView.getWidth() * 0.5f);
+                        }
                         updateContextMenuBlur();
                     }
                 });
                 AnimatorSet set = new AnimatorSet();
                 set.playTogether(ty, al, sx, sy);
-                set.setDuration(260L);
+                set.setDuration(250L);
                 set.setStartDelay(0L);
                 set.setInterpolator(COUI_SHEET_ENTER_INTERP);
                 set.addListener(new AnimatorListenerAdapter() {
@@ -5792,16 +5801,19 @@ public final class CouiBrowserUiEnhancer {
                 });
                 return set;
             } else {
-                // Inverted top-slide-up exit matching OplusScreenRecorder dismiss cadence (200ms)
-                float h = scrollView.getHeight();
-                float slideDist = (h > dp(ctx, 40)) ? Math.min(h * 0.35f, dpF(ctx, 96f)) : dpF(ctx, 88f);
+                // Smooth unclipped COUI top-slide-up exit (200ms, rounded corners intact on every frame)
+                final float slideDist = dpF(ctx, 12f);
+                scrollView.setClipBounds(null);
+                if (scrollView.getWidth() > 0) {
+                    scrollView.setPivotX(scrollView.getWidth() * 0.5f);
+                    scrollView.setPivotY(0f);
+                }
                 ObjectAnimator ty = ObjectAnimator.ofFloat(scrollView, View.TRANSLATION_Y, scrollView.getTranslationY(), -slideDist);
                 ObjectAnimator al = ObjectAnimator.ofFloat(scrollView, View.ALPHA, scrollView.getAlpha(), 0f);
-                ObjectAnimator sx = ObjectAnimator.ofFloat(scrollView, View.SCALE_X, scrollView.getScaleX(), 0.97f);
-                ObjectAnimator sy = ObjectAnimator.ofFloat(scrollView, View.SCALE_Y, scrollView.getScaleY(), 0.97f);
+                ObjectAnimator sx = ObjectAnimator.ofFloat(scrollView, View.SCALE_X, scrollView.getScaleX(), 0.96f);
+                ObjectAnimator sy = ObjectAnimator.ofFloat(scrollView, View.SCALE_Y, scrollView.getScaleY(), 0.96f);
                 ty.addUpdateListener(new ValueAnimator.AnimatorUpdateListener() {
                     @Override public void onAnimationUpdate(ValueAnimator animation) {
-                        applyPageInfoTopClip(scrollView);
                         updateContextMenuBlur();
                     }
                 });
@@ -5825,19 +5837,6 @@ public final class CouiBrowserUiEnhancer {
         } catch (Throwable t) {
             Log.w(TAG, "enhancePageInfoAnimator failed", t);
             return origAnim;
-        }
-    }
-
-    private static void applyPageInfoTopClip(View v) {
-        if (v == null) return;
-        float ty = v.getTranslationY();
-        int w = v.getWidth();
-        int h = v.getHeight();
-        if (ty < -0.5f && w > 0 && h > 0) {
-            int clipTop = Math.min(h, Math.max(0, Math.round(-ty)));
-            v.setClipBounds(new Rect(0, clipTop, w, h));
-        } else if (v.getClipBounds() != null) {
-            v.setClipBounds(null);
         }
     }
 
@@ -5922,16 +5921,60 @@ public final class CouiBrowserUiEnhancer {
         if (v == null || depth > 9 || v.getVisibility() == View.GONE) return;
         int id = v.getId();
 
-        // Style COUI hairline dividers with clean 20dp horizontal insets matching screen-record-fps-selector100.png
-        if (id == ID_PAGE_INFO_DIVIDER || (v.getClass() == View.class && v.getHeight() > 0 && v.getHeight() <= dp(ctx, 2))) {
+        // 1. Style LinearLayout middle dividers (res/MJ.xml page_info_row_wrapper & subpages) with
+        //    ColorOS 17 InsetDrawable hairlines — NEVER touching left/right card edges, ZERO divider above first/below last!
+        if (v instanceof LinearLayout) {
+            LinearLayout ll = (LinearLayout) v;
+            if (id == ID_PAGE_INFO_ROW_WRAPPER || ll.getShowDividers() != LinearLayout.SHOW_DIVIDER_NONE) {
+                String wantKey = PAGE_INFO_DIVIDER_TAG + ":" + dividerCol + ":" + (id == ID_PAGE_INFO_ROW_WRAPPER);
+                if (!wantKey.equals(ll.getTag(ID_PAGE_INFO_DIVIDER))) {
+                    int startIns = (id == ID_PAGE_INFO_ROW_WRAPPER) ? dp(ctx, 56) : dp(ctx, 20);
+                    int endIns = dp(ctx, 20);
+                    int hPx = Math.max(1, Math.round(ctx.getResources().getDisplayMetrics().density * 0.65f));
+                    GradientDrawable line = new GradientDrawable();
+                    line.setShape(GradientDrawable.RECTANGLE);
+                    line.setColor(dividerCol);
+                    line.setSize(-1, hPx);
+                    ll.setShowDividers(LinearLayout.SHOW_DIVIDER_MIDDLE);
+                    ll.setDividerPadding(0);
+                    ll.setDividerDrawable(new InsetDrawable(line, startIns, 0, endIns, 0));
+                    ll.setTag(ID_PAGE_INFO_DIVIDER, wantKey);
+                }
+            }
+        }
+
+        // 2. Style explicit View hairline dividers (laid-out OR pre-layout lp.height <= 2dp) with clean 20dp insets
+        ViewGroup.LayoutParams rawLp = v.getLayoutParams();
+        boolean isThinView = (v.getClass() == View.class) && (
+                (v.getHeight() > 0 && v.getHeight() <= dp(ctx, 2))
+                || (rawLp != null && rawLp.height > 0 && rawLp.height <= dp(ctx, 2)));
+        if (id == ID_PAGE_INFO_DIVIDER || isThinView) {
+            // Never show a stray divider at the very top or very bottom of a container
+            if (v.getParent() instanceof ViewGroup) {
+                ViewGroup pvg = (ViewGroup) v.getParent();
+                int firstVis = -1, lastVis = -1, myIdx = -1;
+                for (int i = 0; i < pvg.getChildCount(); i++) {
+                    View ch = pvg.getChildAt(i);
+                    if (ch.getVisibility() == View.VISIBLE) {
+                        if (firstVis < 0) firstVis = i;
+                        lastVis = i;
+                        if (ch == v) myIdx = i;
+                    }
+                }
+                if (myIdx >= 0 && (myIdx == firstVis || myIdx == lastVis)) {
+                    v.setVisibility(View.GONE);
+                    return;
+                }
+            }
             v.setBackgroundColor(dividerCol);
-            ViewGroup.LayoutParams dlp = v.getLayoutParams();
-            if (dlp instanceof ViewGroup.MarginLayoutParams) {
-                ViewGroup.MarginLayoutParams dmlp = (ViewGroup.MarginLayoutParams) dlp;
+            if (rawLp instanceof ViewGroup.MarginLayoutParams) {
+                ViewGroup.MarginLayoutParams dmlp = (ViewGroup.MarginLayoutParams) rawLp;
                 int ins = dp(ctx, 20);
-                if (dmlp.leftMargin != ins || dmlp.rightMargin != ins) {
+                int hPx = Math.max(1, Math.round(ctx.getResources().getDisplayMetrics().density * 0.65f));
+                if (dmlp.leftMargin != ins || dmlp.rightMargin != ins || dmlp.height != hPx) {
                     dmlp.leftMargin = ins;
                     dmlp.rightMargin = ins;
+                    dmlp.height = hPx;
                     v.setLayoutParams(dmlp);
                 }
             }
@@ -7014,13 +7057,14 @@ public final class CouiBrowserUiEnhancer {
                 return;
             }
 
-            // Address-bar-initial-blur-engine: when Blink contentOff > 0 (scrollY == 0 or collapsing),
-            // paint vertically mirrored AGSL progressive blur behind [0 .. contentOff] so the webpage
-            // starts cleanly right below the address bar while [0 .. contentOff] glows with reflected glass!
+            // Address-bar-initial-blur-engine: ONLY in unfocused normal browsing at scrollY == 0
+            // (contentOff > 0), paint vertically mirrored AGSL progressive blur behind [0 .. contentOff].
+            // When focused (focusedMode == true), suppress static reflection completely so SLOT_OMNIBOX_BACKDROP
+            // spans seamlessly from y=0..screenH with ZERO horizontal cutoff seam at y=~320px!
             boolean drewReflected = false;
-            if (initialBlurEngine != null && initialBlurContentOffPx > 1) {
+            if (!focusedMode && initialBlurEngine != null && initialBlurContentOffPx > 1) {
                 drewReflected = initialBlurEngine.drawReflectedProgressiveBlur(
-                        canvas, b, initialBlurContentOffPx, focusedMode);
+                        canvas, b, initialBlurContentOffPx, false);
             }
 
             if (focusedMode) {
@@ -11484,9 +11528,6 @@ public final class CouiBrowserUiEnhancer {
                     if (slot == SLOT_ADDRESS_BAR || slot == SLOT_OMNIBOX_BACKDROP) {
                         left = Math.max(0, left);
                         top = Math.max(0, top);
-                        if (slot == SLOT_OMNIBOX_BACKDROP && initialBlurContentOffPx > 0) {
-                            top = Math.max(top, initialBlurContentOffPx);
-                        }
                         right = Math.min(primarySv.getWidth(), right);
                         bottom = Math.min(primarySv.getHeight(), bottom);
                     }
@@ -11619,7 +11660,7 @@ public final class CouiBrowserUiEnhancer {
                         // (G2 squircle), protruding ~11px outside circular height/2f capsule corners!
                         // Use setCornerRadiusExt(sc, r, 0.0f) on circular/capsule slots so SurfaceFlinger clips
                         // to a true mathematical circle (weight=0.0f) matching drawRoundRect with 0 px bleed!
-                        if (isCapsuleSlot && M_SET_CORNER_RADIUS_EXT != null) {
+                        if ((isCapsuleSlot || slot == SLOT_CONTEXT_MENU) && M_SET_CORNER_RADIUS_EXT != null) {
                             M_SET_CORNER_RADIUS_EXT.invoke(useTx, sl.child, scaledCorner, 0.0f);
                         } else {
                             M_SET_CORNER_RADIUS.invoke(useTx, sl.child, scaledCorner);
@@ -11628,14 +11669,14 @@ public final class CouiBrowserUiEnhancer {
                             boolean appliedCustomized = false;
                             // IMPORTANT (Sprint 17 §5.1): OplusBlurParams's smooth-corner Kawase shader caps large
                             // circular corner radii into rounded-square bounds + paints mBlendColor across the corners,
-                            // causing visible square blur bleed around circular navmenu buttons! Use standard AOSP
-                            // 2-arg setBackgroundBlurRadius on capsule/circle slots so SurfaceFlinger clips strictly
-                            // to the exact mathematical height/2f circle with 0 px bleed!
+                            // causing visible square blur bleed around circular navmenu buttons or frame-0 dark box on
+                            // cross-window dialogs! Use standard AOSP 2-arg setBackgroundBlurRadius on capsule/circle,
+                            // backdrop, and cross-window context/PageInfo slots so SurfaceFlinger blurs cleanly!
                             if (!isCapsuleSlot && M_SET_BLUR_RADIUS_PARAMS != null && !oplusParamsFailed
-                                    && slot != SLOT_OMNIBOX_BACKDROP) {
+                                    && slot != SLOT_OMNIBOX_BACKDROP && slot != SLOT_CONTEXT_MENU) {
                                 try {
                                     float[] bp = buildOplusBlurParam(darkMode,
-                                            slot == SLOT_FLYOUT || slot == SLOT_CONTEXT_MENU || slot == SLOT_OMNIBOX_CARD);
+                                            slot == SLOT_FLYOUT || slot == SLOT_OMNIBOX_CARD);
                                     M_SET_BLUR_RADIUS_PARAMS.invoke(useTx, sl.child, effBlurPx, bp);
                                     appliedCustomized = true;
                                 } catch (Throwable t) {
@@ -11647,7 +11688,7 @@ public final class CouiBrowserUiEnhancer {
                                 M_SET_BLUR_RADIUS.invoke(useTx, sl.child, effBlurPx);
                             }
                             if (!isCapsuleSlot && M_SET_COLOR_TRANSFORM != null && !colorTxFailed
-                                    && slot != SLOT_OMNIBOX_BACKDROP) {
+                                    && slot != SLOT_OMNIBOX_BACKDROP && slot != SLOT_CONTEXT_MENU) {
                                 try {
                                     M_SET_COLOR_TRANSFORM.invoke(useTx, sl.child,
                                             darkMode ? VIBRANT_DARK_MATRIX : VIBRANT_LIGHT_MATRIX,
