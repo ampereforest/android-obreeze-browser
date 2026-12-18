@@ -226,7 +226,7 @@ def patch_android_manifest(axml_bytes):
                         val_type = raw[aoff + 15]
                         val_data = struct.unpack_from("<I", raw, aoff + 16)[0]
                         assert val_type == 0x10, f"Expected TYPE_INT_DEC (0x10), got 0x{val_type:02x}"
-                        new_ver = val_data + 2
+                        new_ver = val_data + 3
                         struct.pack_into("<I", raw, aoff + 16, new_ver)
                         ver_bumped = True
                         print(f"  [AXML] Bumped android:versionCode {val_data} -> {new_ver}")
@@ -283,6 +283,50 @@ def patch_resources_arsc(arsc_bytes):
                 raw[12 : 12 + 256] = padded
                 pkg_renamed = True
                 print(f"  [ARSC] Renamed ResTable_package ({OLD_PKG} -> {NEW_PKG})")
+                # Patch omnibox 1-line suggestion height dimens so native 1-line rows measure 48.0dp (156px @3.25),
+                # matching ColorOS 17 COUI 48.0dp preference/list row rhythm natively from frame 0 while leaving
+                # 2-line entity rows (0x7f080a33 = 52dp + 8dp = 60dp+) comfortably unclipped:
+                #   - 0x7f080a1a (Lx51.u compact floor): 56dp (0x3801) -> 48dp (0x3001)
+                #   - 0x7f080a32 (TwoLineSuggestionView 1-line minHeight): 48dp (0x3001) -> 40dp (0x2801)
+                #     so TwoLineSuggestionView (40dp) + Lx51.A (8dp, 0x7f080a1d) == 48.0dp (156px).
+                dimen_targets = {
+                    0x0A1A: (0x00003801, 0x00003001),
+                    0x0A32: (0x00003001, 0x00002801),
+                }
+                dimen_patched = {k: 0 for k in dimen_targets}
+                p2 = ch
+                while p2 < len(raw):
+                    t2, h2, s2 = struct.unpack_from("<HHI", raw, p2)
+                    if t2 == 0x0201 and raw[p2 + 8] == 0x08:  # RES_TABLE_TYPE_TYPE, dimen
+                        flags2 = raw[p2 + 9]
+                        ecnt2 = struct.unpack_from("<I", raw, p2 + 12)[0]
+                        estart2 = struct.unpack_from("<I", raw, p2 + 16)[0]
+                        if (flags2 & 1) == 0:
+                            is_off16 = (flags2 & 2) != 0
+                            no_entry = 0xFFFF if is_off16 else 0xFFFFFFFF
+                            for entry_id, (old_v, new_v) in dimen_targets.items():
+                                if entry_id < ecnt2:
+                                    off = struct.unpack_from(
+                                        "<H" if is_off16 else "<I", raw, p2 + h2 + entry_id * (2 if is_off16 else 4)
+                                    )[0]
+                                    if off != no_entry:
+                                        if is_off16:
+                                            off *= 4
+                                        epos = p2 + estart2 + off
+                                        esize = struct.unpack_from("<H", raw, epos)[0]
+                                        vtype = raw[epos + esize + 3]
+                                        vdata = struct.unpack_from("<I", raw, epos + esize + 4)[0]
+                                        if vtype == 0x05 and vdata == old_v:
+                                            struct.pack_into("<I", raw, epos + esize + 4, new_v)
+                                            dimen_patched[entry_id] += 1
+                    p2 += s2
+                assert dimen_patched[0x0A1A] >= 1, "Expected to patch omnibox 56dp dimen 0x7f080a1a -> 48dp"
+                assert dimen_patched[0x0A32] >= 1, "Expected to patch omnibox 48dp dimen 0x7f080a32 -> 40dp"
+                print(
+                    f"  [ARSC] Patched omnibox 1-line row height: "
+                    f"0x7f080a1a 56dp->48dp ({dimen_patched[0x0A1A]}), "
+                    f"0x7f080a32 48dp->40dp ({dimen_patched[0x0A32]})"
+                )
         chunks.append(bytes(raw))
         pos += cs
 

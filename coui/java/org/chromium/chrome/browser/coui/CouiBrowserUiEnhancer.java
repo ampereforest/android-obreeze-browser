@@ -9,6 +9,7 @@ import android.content.Intent;
 import android.content.res.ColorStateList;
 import android.content.res.Configuration;
 import android.graphics.Bitmap;
+import android.graphics.BitmapShader;
 import android.graphics.BlendMode;
 import android.graphics.BlendModeColorFilter;
 import android.graphics.Canvas;
@@ -42,6 +43,8 @@ import android.media.AudioManager;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
 import android.os.SystemClock;
 import android.text.Spannable;
 import android.text.Spanned;
@@ -59,6 +62,7 @@ import android.view.KeyEvent;
 import android.view.Menu;
 import android.view.MenuItem;
 import android.view.MotionEvent;
+import android.view.PixelCopy;
 import android.view.SearchEvent;
 import android.view.SurfaceControl;
 import android.view.SurfaceView;
@@ -4140,6 +4144,11 @@ public final class CouiBrowserUiEnhancer {
             if (controlContainer != null) {
                 headerGlass = ensureHeaderGlassView(activity, controlContainer, isDark, glassHeaderActive, focused);
                 if (headerGlass != null) {
+                    CouiLiquidGlassNavBar nav = resolveActiveNavBar(controlContainer);
+                    if (nav != null) {
+                        headerGlass.setInitialBlurEngine(nav.initialBlurEngine,
+                                (!inTabSwitcher && !isFullscreen && !ntpHasWallpaper) ? nav.getLiveContentOffsetPx() : 0);
+                    }
                     int focusedStopY = -1;
                     if (focused) {
                         View scv = root.findViewById(ID_OMNIBOX_SUGGESTIONS_CONTAINER);
@@ -4798,8 +4807,8 @@ public final class CouiBrowserUiEnhancer {
             cardRf.set(0f, 0f, w, contentBottomPx);
 
             fillPaint.setColor(isDark
-                    ? (realBlur ? 0xB81E1E22 : 0xEB1C1C20)
-                    : (realBlur ? 0xCEFFFFFF : 0xF2FFFFFF));
+                    ? (realBlur ? 0x9C1E1E22 : 0xEB1C1C20)
+                    : (realBlur ? 0xA6FFFFFF : 0xF2FFFFFF));
             canvas.drawRoundRect(cardRf, rad, rad, fillPaint);
 
             if (contentBottomPx != cachedH || isDark != cachedDark) {
@@ -4808,8 +4817,8 @@ public final class CouiBrowserUiEnhancer {
                 cachedSheen = new LinearGradient(
                         0f, 0f, 0f, contentBottomPx,
                         isDark
-                                ? new int[]{0x14FFFFFF, 0x00000000, 0x06FFFFFF}
-                                : new int[]{0x28FFFFFF, 0x00FFFFFF, 0x10FFFFFF},
+                                ? new int[]{0x16FFFFFF, 0x00000000, 0x06FFFFFF}
+                                : new int[]{0x26FFFFFF, 0x00FFFFFF, 0x10FFFFFF},
                         new float[]{0f, 0.35f, 1f},
                         Shader.TileMode.CLAMP);
             }
@@ -4819,7 +4828,7 @@ public final class CouiBrowserUiEnhancer {
             float hair = Math.max(1f, dpF(ctx, 0.7f));
             cardRf.inset(hair * 0.5f, hair * 0.5f);
             rimPaint.setStrokeWidth(hair);
-            rimPaint.setColor(isDark ? 0x28FFFFFF : 0x1A000000);
+            rimPaint.setColor(isDark ? 0x2CFFFFFF : 0x1E000000);
             canvas.drawRoundRect(cardRf, rad - hair * 0.5f, rad - hair * 0.5f, rimPaint);
         }
 
@@ -4840,7 +4849,7 @@ public final class CouiBrowserUiEnhancer {
         if (!visible) return;
 
         // Keep underlying page clearly visible behind subtle dim (ZERO solid canvas background!)
-        int scrimCol = isDark ? 0x62000000 : 0x1E000000;
+        int scrimCol = isDark ? 0x58000000 : 0x18000000;
         int titleCol = isDark ? 0xF2FFFFFF : 0xFF191919;
         int subCol = isDark ? 0x99FFFFFF : 0xFF686D74;
 
@@ -5029,7 +5038,8 @@ public final class CouiBrowserUiEnhancer {
                 c.setBackgroundTintList(null);
             }
             // Strip opaque row/card/header backgrounds inside the floating COUI glass suggestions card
-            // while preserving clean 12dp pill touch feedback on clickable rows.
+            // while preserving clean 12dp pill touch feedback on clickable rows and tightening 1-line
+            // suggestion row height to exact ColorOS 17 COUI 48dp (156px) list-item rhythm.
             Drawable bg = c.getBackground();
             if (depth == 0) {
                 if (c.isClickable() || c.hasOnClickListeners()) {
@@ -5044,6 +5054,7 @@ public final class CouiBrowserUiEnhancer {
                 } else if (bg != null) {
                     c.setBackground(null);
                 }
+                tightenSuggestionRowSpacing(c, ctx);
             } else if (bg instanceof ColorDrawable || bg instanceof GradientDrawable) {
                 if (bg instanceof ColorDrawable && ((ColorDrawable) bg).getColor() != Color.TRANSPARENT) {
                     c.setBackground(null);
@@ -5099,6 +5110,66 @@ public final class CouiBrowserUiEnhancer {
 
     private static final java.util.IdentityHashMap<Drawable.ConstantState, Integer> sSuggestionIconProbeCache =
             new java.util.IdentityHashMap<>();
+
+    private static void inspectSuggestionRowMetrics(View v, Context ctx, int[] outMetrics, int depth) {
+        if (v == null || v.getVisibility() != View.VISIBLE || depth > 5) return;
+        if (v instanceof TextView) {
+            CharSequence t = ((TextView) v).getText();
+            if (t != null && t.length() > 0) {
+                outMetrics[0]++; // visible non-empty text count
+                if (((TextView) v).getLineCount() > 1) {
+                    outMetrics[1] = 1; // multi-line text
+                }
+            }
+        } else if (v instanceof ImageView) {
+            ImageView iv = (ImageView) v;
+            Drawable d = iv.getDrawable();
+            if (d != null && (iv.getWidth() >= dp(ctx, 36) || iv.getHeight() >= dp(ctx, 36))
+                    && isColorfulSuggestionDrawable(iv, d)) {
+                outMetrics[2] = 1; // large entity thumbnail
+            }
+        }
+        if (v instanceof ViewGroup) {
+            ViewGroup vg = (ViewGroup) v;
+            for (int i = 0; i < vg.getChildCount(); i++) {
+                inspectSuggestionRowMetrics(vg.getChildAt(i), ctx, outMetrics, depth + 1);
+            }
+        }
+    }
+
+    /**
+     * Refines omnibox suggestion row padding & section-header spacing to match ColorOS 17 COUI's
+     * 48dp (156px @3.25) 1-line list rhythm (paired with native 0x7f080a1a 56dp -> 48dp dimen),
+     * while keeping comfortable unclipped WRAP_CONTENT height on 2-line / entity rows.
+     */
+    private static void tightenSuggestionRowSpacing(View row, Context ctx) {
+        if (row == null || ctx == null) return;
+        int[] metrics = new int[3]; // [0]=textCount, [1]=multiLine, [2]=largeThumb
+        inspectSuggestionRowMetrics(row, ctx, metrics, 0);
+        boolean isHeader = !row.isClickable() && !row.hasOnClickListeners();
+        boolean isMultiOrEntity = (metrics[0] >= 2) || (metrics[1] != 0) || (metrics[2] != 0);
+
+        int couiRowH = dp(ctx, 48); // Exact 156px @3.25 = ColorOS 17 COUI 1-line list pitch
+        if (isHeader) {
+            int headerMinH = dp(ctx, 32);
+            if (row.getMinimumHeight() != headerMinH) row.setMinimumHeight(headerMinH);
+            int padT = dp(ctx, 8);
+            int padB = dp(ctx, 2);
+            if (row.getPaddingTop() != padT || row.getPaddingBottom() != padB) {
+                row.setPadding(row.getPaddingLeft(), padT, row.getPaddingRight(), padB);
+            }
+        } else if (!isMultiOrEntity && metrics[0] == 1) {
+            if (row.getMinimumHeight() > couiRowH) row.setMinimumHeight(couiRowH);
+            if (row.getPaddingTop() != 0 || row.getPaddingBottom() != 0) {
+                row.setPadding(row.getPaddingLeft(), 0, row.getPaddingRight(), 0);
+            }
+        } else {
+            int padV = dp(ctx, 2);
+            if (row.getPaddingTop() != padV || row.getPaddingBottom() != padV) {
+                row.setPadding(row.getPaddingLeft(), padV, row.getPaddingRight(), padV);
+            }
+        }
+    }
     private static Bitmap sIconProbeBmp;
     private static Canvas sIconProbeCanvas;
 
@@ -5466,6 +5537,236 @@ public final class CouiBrowserUiEnhancer {
     }
 
     /**
+     * Event-driven address-bar-initial-blur-engine:
+     * When a webpage sits at scrollY == 0 (Blink contentOff == headerH, so the webpage starts cleanly
+     * RIGHT BELOW the address bar without overlapping page headers), captures a 1/4-scale GPU PixelCopy
+     * of the top strip of the webpage right below the address bar, vertically mirrors/reflects it upward
+     * behind [0 .. contentOff], and applies a continuous GPU AGSL ColorOS 17 ease-out cubic progressive
+     * blur (0% at contentOff -> ~50% at status bar top, or lush uniform blur when omnibox is focused).
+     * Strictly event-driven (page-ready, URL change, tab switch, scroll-to-top, theme change):
+     * ZERO polling loops, ZERO background threads, 0.0% idle CPU, smooth 120 Hz scroll handoff!
+     */
+    static final class AddressBarInitialBlurEngine {
+        private static final String REFLECT_PROGRESSIVE_AGSL =
+                "uniform shader uSrc;\n"
+                + "uniform float2 uSrcSize;\n"
+                + "uniform float2 uDstSize;\n"
+                + "uniform float uOffsetY;\n"
+                + "uniform float uMaxRad;\n"
+                + "uniform float uFocused;\n"
+                + "half4 main(float2 fragCoord) {\n"
+                + "    float d = clamp(uOffsetY - fragCoord.y, 0.0, max(1.0, uDstSize.y));\n"
+                + "    float normY = clamp(d / max(1.0, uDstSize.y), 0.0, 1.0);\n"
+                + "    float sx = clamp((fragCoord.x / max(1.0, uDstSize.x)) * uSrcSize.x, 0.5, max(0.5, uSrcSize.x - 0.5));\n"
+                + "    float sy = clamp(normY * uSrcSize.y, 0.5, max(0.5, uSrcSize.y - 0.5));\n"
+                + "    float screenT = clamp(1.0 - fragCoord.y / max(1.0, uDstSize.y), 0.0, 1.0);\n"
+                + "    float prog = 1.0 - pow(1.0 - screenT, 3.6);\n"
+                + "    float rad = (uFocused > 0.5) ? (uMaxRad * 1.35) : (uMaxRad * prog);\n"
+                + "    if (rad < 0.35) {\n"
+                + "        return uSrc.eval(float2(sx, sy));\n"
+                + "    }\n"
+                + "    half4 acc = uSrc.eval(float2(sx, sy)) * 0.16;\n"
+                + "    float r1 = rad * 0.45;\n"
+                + "    float r2 = rad;\n"
+                + "    acc += uSrc.eval(float2(sx + r1, sy)) * 0.08;\n"
+                + "    acc += uSrc.eval(float2(sx - r1, sy)) * 0.08;\n"
+                + "    acc += uSrc.eval(float2(sx, sy + r1)) * 0.08;\n"
+                + "    acc += uSrc.eval(float2(sx, sy - r1)) * 0.08;\n"
+                + "    acc += uSrc.eval(float2(sx + r2 * 0.866, sy + r2 * 0.5)) * 0.065;\n"
+                + "    acc += uSrc.eval(float2(sx - r2 * 0.866, sy + r2 * 0.5)) * 0.065;\n"
+                + "    acc += uSrc.eval(float2(sx + r2 * 0.866, sy - r2 * 0.5)) * 0.065;\n"
+                + "    acc += uSrc.eval(float2(sx - r2 * 0.866, sy - r2 * 0.5)) * 0.065;\n"
+                + "    acc += uSrc.eval(float2(sx, sy + r2)) * 0.065;\n"
+                + "    acc += uSrc.eval(float2(sx, sy - r2)) * 0.065;\n"
+                + "    acc += uSrc.eval(float2(sx + r2, sy)) * 0.065;\n"
+                + "    acc += uSrc.eval(float2(sx - r2, sy)) * 0.065;\n"
+                + "    return acc;\n"
+                + "}\n";
+
+        private final Handler mainHandler = new Handler(Looper.getMainLooper());
+        private final Paint shaderPaint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
+        private final Paint fallbackPaint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
+        private final Rect fallbackSrc = new Rect();
+        private final Rect fallbackDst = new Rect();
+        private RuntimeShader reflectShader;
+        private boolean shaderInitFailed = false;
+        private Bitmap capturedBmp;
+        private BitmapShader bmpShader;
+        private int capturedSrcW = 0;
+        private int capturedSrcH = 0;
+        private int captureGeneration = 0;
+        private boolean captureInFlight = false;
+        private boolean hasScheduledCapture = false;
+        private long lastCaptureDoneMs = 0L;
+        private WeakReference<View> invalidateTargetRef;
+
+        private WeakReference<SurfaceView> pendingSvRef;
+        private int pendingContentOff = 0;
+        private int pendingHeaderH = 0;
+
+        private final Runnable captureRun1 = new Runnable() {
+            @Override public void run() { executePendingCapture(); }
+        };
+        private final Runnable captureRun2 = new Runnable() {
+            @Override public void run() { executePendingCapture(); }
+        };
+
+        void setInvalidateTarget(View v) {
+            if (v != null && (invalidateTargetRef == null || invalidateTargetRef.get() != v)) {
+                invalidateTargetRef = new WeakReference<>(v);
+            }
+        }
+
+        boolean hasBitmap() {
+            return capturedBmp != null && !capturedBmp.isRecycled();
+        }
+
+        boolean hasScheduledCapture() {
+            return hasScheduledCapture || captureInFlight;
+        }
+
+        void invalidateAndClear() {
+            captureGeneration++;
+            mainHandler.removeCallbacks(captureRun1);
+            mainHandler.removeCallbacks(captureRun2);
+            hasScheduledCapture = false;
+            bmpShader = null;
+            if (capturedBmp != null) {
+                try {
+                    if (!capturedBmp.isRecycled()) capturedBmp.recycle();
+                } catch (Throwable ignored) {}
+                capturedBmp = null;
+            }
+            capturedSrcW = 0;
+            capturedSrcH = 0;
+            View t = (invalidateTargetRef != null) ? invalidateTargetRef.get() : null;
+            if (t != null) t.invalidate();
+        }
+
+        void scheduleEventCapture(SurfaceView sv, int contentOffPx, int headerHPx, boolean twoStage) {
+            if (Build.VERSION.SDK_INT < 26 || sv == null || contentOffPx <= 16 || headerHPx <= 32) return;
+            pendingSvRef = new WeakReference<>(sv);
+            pendingContentOff = contentOffPx;
+            pendingHeaderH = headerHPx;
+            hasScheduledCapture = true;
+            mainHandler.removeCallbacks(captureRun1);
+            mainHandler.removeCallbacks(captureRun2);
+            mainHandler.postDelayed(captureRun1, twoStage ? 280L : 110L);
+            if (twoStage) {
+                mainHandler.postDelayed(captureRun2, 950L);
+            }
+        }
+
+        private void executePendingCapture() {
+            hasScheduledCapture = false;
+            if (Build.VERSION.SDK_INT < 26 || captureInFlight) return;
+            SurfaceView sv = (pendingSvRef != null) ? pendingSvRef.get() : null;
+            if (sv == null || !sv.isAttachedToWindow() || !sv.isShown()) return;
+            if (sv.getHolder() == null || sv.getHolder().getSurface() == null
+                    || !sv.getHolder().getSurface().isValid()) {
+                return;
+            }
+            int svW = sv.getWidth();
+            int svH = sv.getHeight();
+            int off = pendingContentOff;
+            int hdrH = pendingHeaderH;
+            if (svW < 64 || svH < 128 || off < 16 || off >= svH - 32 || hdrH < 32) return;
+
+            int srcTop = Math.max(0, off);
+            int srcBot = Math.min(svH, off + hdrH);
+            if (srcBot - srcTop < 24) return;
+            Rect srcRect = new Rect(0, srcTop, svW, srcBot);
+            final int dstW = Math.max(64, svW / 4);
+            final int dstH = Math.max(24, (srcBot - srcTop) / 4);
+            final int gen = captureGeneration;
+            final Bitmap dst;
+            try {
+                dst = Bitmap.createBitmap(dstW, dstH, Bitmap.Config.ARGB_8888);
+            } catch (Throwable t) {
+                return;
+            }
+            captureInFlight = true;
+            try {
+                PixelCopy.request(sv, srcRect, dst, new PixelCopy.OnPixelCopyFinishedListener() {
+                    @Override
+                    public void onPixelCopyFinished(int copyResult) {
+                        captureInFlight = false;
+                        if (copyResult == PixelCopy.SUCCESS && gen == captureGeneration) {
+                            Bitmap prev = capturedBmp;
+                            capturedBmp = dst;
+                            capturedSrcW = dstW;
+                            capturedSrcH = dstH;
+                            bmpShader = new BitmapShader(dst, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP);
+                            lastCaptureDoneMs = SystemClock.uptimeMillis();
+                            if (prev != null && prev != dst) {
+                                try {
+                                    if (!prev.isRecycled()) prev.recycle();
+                                } catch (Throwable ignored) {}
+                            }
+                            View target = (invalidateTargetRef != null) ? invalidateTargetRef.get() : null;
+                            if (target != null) target.invalidate();
+                        } else {
+                            try {
+                                if (!dst.isRecycled()) dst.recycle();
+                            } catch (Throwable ignored) {}
+                        }
+                    }
+                }, mainHandler);
+            } catch (Throwable t) {
+                captureInFlight = false;
+                try {
+                    if (!dst.isRecycled()) dst.recycle();
+                } catch (Throwable ignored) {}
+            }
+        }
+
+        boolean drawReflectedProgressiveBlur(Canvas canvas, Rect bounds, int contentOffPx, boolean focused) {
+            if (contentOffPx <= 1 || capturedBmp == null || capturedBmp.isRecycled() || bmpShader == null) {
+                return false;
+            }
+            int w = bounds.width();
+            int h = bounds.height();
+            if (w <= 0 || h <= 0) return false;
+            int drawBot = Math.min(bounds.bottom, bounds.top + contentOffPx);
+            if (drawBot <= bounds.top) return false;
+
+            if (Build.VERSION.SDK_INT >= 33 && !shaderInitFailed && canvas.isHardwareAccelerated()) {
+                try {
+                    if (reflectShader == null) {
+                        reflectShader = new RuntimeShader(REFLECT_PROGRESSIVE_AGSL);
+                    }
+                    reflectShader.setInputShader("uSrc", bmpShader);
+                    reflectShader.setFloatUniform("uSrcSize", (float) capturedSrcW, (float) capturedSrcH);
+                    reflectShader.setFloatUniform("uDstSize", (float) w, (float) h);
+                    reflectShader.setFloatUniform("uOffsetY", (float) drawBot);
+                    reflectShader.setFloatUniform("uMaxRad", 13.5f); // ~54px screen progressive max blur at 1/4 scale
+                    reflectShader.setFloatUniform("uFocused", focused ? 1.0f : 0.0f);
+                    shaderPaint.setShader(reflectShader);
+                    canvas.drawRect(bounds.left, bounds.top, bounds.right, drawBot, shaderPaint);
+                    return true;
+                } catch (Throwable t) {
+                    shaderInitFailed = true;
+                    Log.w(TAG, "AddressBarInitialBlurEngine AGSL fallback", t);
+                }
+            }
+            // Safe software/API<33 vertical mirror fallback
+            int save = canvas.save();
+            canvas.clipRect(bounds.left, bounds.top, bounds.right, drawBot);
+            canvas.scale(1f, -1f, bounds.left, drawBot);
+            fallbackSrc.set(0, 0, capturedBmp.getWidth(), capturedBmp.getHeight());
+            fallbackDst.set(bounds.left, drawBot, bounds.right, drawBot + h);
+            canvas.drawBitmap(capturedBmp, fallbackSrc, fallbackDst, fallbackPaint);
+            canvas.restoreToCount(save);
+            return true;
+        }
+
+        void release() {
+            invalidateAndClear();
+            reflectShader = null;
+        }
+    }
+
+    /**
      * Round 11: Edge-to-edge frosted Liquid Glass backdrop for the whole top header (ID_CONTROL_CONTAINER),
      * spanning y = 0 (behind the transparent status bar) down to the bottom of the toolbar. Paired with
      * SurfaceViewBlurController's full-bleed hardware blur slot, so scrolling web content frosts seamlessly
@@ -5492,6 +5793,8 @@ public final class CouiBrowserUiEnhancer {
         private boolean pillVisible = false;
         private boolean focusedMode = false;
         private int focusedScrimStopY = -1;
+        private AddressBarInitialBlurEngine initialBlurEngine = null;
+        private int initialBlurContentOffPx = 0;
         private int cachedW = -1, cachedH = -1;
         private boolean cachedDark = false;
         private boolean cachedRealBlur = false;
@@ -5501,6 +5804,23 @@ public final class CouiBrowserUiEnhancer {
             this.isDark = isDark;
             this.realBlur = realBlur;
             this.focusedMode = focused;
+        }
+
+        void setInitialBlurEngine(AddressBarInitialBlurEngine engine, int contentOffPx) {
+            boolean changed = (this.initialBlurEngine != engine) || (this.initialBlurContentOffPx != contentOffPx);
+            this.initialBlurEngine = engine;
+            this.initialBlurContentOffPx = Math.max(0, contentOffPx);
+            if (changed) {
+                invalidateSelf();
+            }
+        }
+
+        void setInitialBlurContentOffsetPx(int contentOffPx) {
+            int clamped = Math.max(0, contentOffPx);
+            if (this.initialBlurContentOffPx != clamped) {
+                this.initialBlurContentOffPx = clamped;
+                invalidateSelf();
+            }
         }
 
         void setFocusedScrimStopY(int stopY) {
@@ -5579,27 +5899,37 @@ public final class CouiBrowserUiEnhancer {
                 return;
             }
 
+            // Address-bar-initial-blur-engine: when Blink contentOff > 0 (scrollY == 0 or collapsing),
+            // paint vertically mirrored AGSL progressive blur behind [0 .. contentOff] so the webpage
+            // starts cleanly right below the address bar while [0 .. contentOff] glows with reflected glass!
+            boolean drewReflected = false;
+            if (initialBlurEngine != null && initialBlurContentOffPx > 1) {
+                drewReflected = initialBlurEngine.drawReflectedProgressiveBlur(
+                        canvas, b, initialBlurContentOffPx, focusedMode);
+            }
+
             if (focusedMode) {
                 // Focused omnibox mode: ZERO header slab and ZERO double-scrim overlap — stop strictly at
                 // omnibox_suggestions_container top so backdrop dim merges seamlessly into the full screen.
                 int stopY = (focusedScrimStopY >= 0) ? Math.min(b.bottom, focusedScrimStopY) : b.bottom;
                 if (stopY > b.top) {
-                    fillPaint.setColor(isDark ? 0x62000000 : 0x1E000000);
+                    fillPaint.setColor(isDark ? 0x58000000 : 0x18000000);
                     canvas.drawRect(b.left, b.top, b.right, stopY, fillPaint);
                 }
             } else {
-                // Normal mode: ColorOS 17 progressive translucent gradient (0% at bottom apron -> ~32% Light /
-                // ~60% Dark at status bar top), zero solid background fill, zero bottom border seam!
-                if (w != cachedW || h != cachedH || isDark != cachedDark || realBlur != cachedRealBlur) {
+                // Normal mode: ColorOS 17 progressive translucent gradient (0% at bottom apron -> ~28% Light /
+                // ~56% Dark at status bar top), zero solid background fill, zero bottom border seam!
+                boolean effectiveBlur = realBlur || drewReflected;
+                if (w != cachedW || h != cachedH || isDark != cachedDark || effectiveBlur != cachedRealBlur) {
                     cachedW = w;
                     cachedH = h;
                     cachedDark = isDark;
-                    cachedRealBlur = realBlur;
+                    cachedRealBlur = effectiveBlur;
                     sheenPaint.setShader(new LinearGradient(
                             0f, b.top, 0f, b.bottom,
                             isDark
                                     ? new int[]{0x8F09090B, 0x6209090B, 0x2409090B, 0x0A09090B, 0x0009090B}
-                                    : (realBlur
+                                    : (effectiveBlur
                                         ? new int[]{0x47FFFFFF, 0x2EFFFFFF, 0x12FFFFFF, 0x05FFFFFF, 0x00FFFFFF}
                                         : new int[]{0x99F6F7F8, 0x66F6F7F8, 0x28F6F7F8, 0x0AF6F7F8, 0x00F6F7F8}),
                             new float[]{0.00f, 0.42f, 0.76f, 0.90f, 1.00f},
@@ -9647,7 +9977,7 @@ public final class CouiBrowserUiEnhancer {
 
         // 4 contiguous progressive bands keep total simultaneous blur layers <= 7-8 (under ColorOS
         // SurfaceFlinger's per-frame blur cap so nav bar + flyout + progressive top bar ALL blur simultaneously!).
-        private static final int PROG_BANDS = 4;
+        private static final int PROG_BANDS = 3;
 
         private static final class SlotLayer {
             final SurfaceControl parent;
@@ -9702,6 +10032,7 @@ public final class CouiBrowserUiEnhancer {
         private final float[] vScale = new float[2];
         private long lastTreeScanMs = 0L;
         private SurfaceView cachedPrimarySv = null;
+        private int initialBlurContentOffPx = 0;
         private boolean failed = false;
         private boolean hasActiveBlur = false;
         private boolean blurSuppressed = false;
@@ -9719,6 +10050,14 @@ public final class CouiBrowserUiEnhancer {
 
         void setDarkMode(boolean dark) {
             this.darkMode = dark;
+        }
+
+        void setInitialBlurContentOffsetPx(int offPx) {
+            this.initialBlurContentOffPx = Math.max(0, offPx);
+        }
+
+        SurfaceView getPrimarySurfaceView() {
+            return cachedPrimarySv;
         }
 
         void setSlot(int slot, View view, float cornerDp, int blurDp) {
@@ -10011,6 +10350,9 @@ public final class CouiBrowserUiEnhancer {
                     if (slot == SLOT_ADDRESS_BAR || slot == SLOT_OMNIBOX_BACKDROP) {
                         left = Math.max(0, left);
                         top = Math.max(0, top);
+                        if (slot == SLOT_OMNIBOX_BACKDROP && initialBlurContentOffPx > 0) {
+                            top = Math.max(top, initialBlurContentOffPx);
+                        }
                         right = Math.min(primarySv.getWidth(), right);
                         bottom = Math.min(primarySv.getHeight(), bottom);
                     }
@@ -10041,9 +10383,10 @@ public final class CouiBrowserUiEnhancer {
                     int blurPx = dp(activity, slotBlurDp[slot] > 0 ? slotBlurDp[slot] : 14);
 
                     if (slot == SLOT_ADDRESS_BAR) {
-                        // 4 contiguous EffectLayer bands (<= 7-8 total SF blur layers!) render smooth
-                        // 0% (bottom apron) -> ~50% (status bar) progressive blur at 120Hz while keeping
-                        // full hardware blur alive on the bottom nav bar & hamburger flyout menu!
+                        // 3 top-anchored nested EffectLayer bands (<= 7 total SF blur layers even with flyout open!):
+                        // Every band starts at the exact top edge (y=0 / rawTopPx, or initialBlurContentOffPx during
+                        // initial-blur handoff) and terminates at 100% / 87% / 72% (hidden behind capsule), eliminating
+                        // ALL horizontal status-bar cutoff seams while compounding Kawase blur smoothly from 7px -> 33px!
                         if (sl.visible || sl.blurRadius != 0) {
                             if (tx == null) tx = new SurfaceControl.Transaction();
                             M_SET_BLUR_RADIUS.invoke(tx, sl.child, 0);
@@ -10062,14 +10405,15 @@ public final class CouiBrowserUiEnhancer {
                         float totalH = Math.max(1f, (float) (rawBottomPx - rawTopPx));
                         boolean lrChanged = (sl.progLeft != left || sl.progRight != right);
                         boolean alphaChanged = Math.abs(sl.progAlpha - effAlpha) > 0.015f;
-                        // Capsule-aligned 4-band progressive curve (0..28% status top 44px, 28..56% upper pill 34px,
-                        // 56..85% pill body 24px matching Settings frosted glass, 85..100% bottom apron 8px -> 0px).
-                        final float[] progStops = {0.00f, 0.28f, 0.56f, 0.85f, 1.00f};
-                        final float[] progWeights = {1.04f, 0.80f, 0.57f, 0.19f};
+                        int liveStartY = Math.max(Math.max(0, rawTopPx), initialBlurContentOffPx);
+                        // Nested bottom stops: b0 covers full header (bottom apron 7px), b1 ends at capsule bottom
+                        // (+18px stacked = ~19px), b2 ends inside capsule body (+27px stacked = ~33px across entire status bar!)
+                        final float[] progEndStops = {1.00f, 0.87f, 0.72f};
+                        final float[] progWeights = {0.17f, 0.44f, 0.64f};
                         for (int bi = 0; bi < PROG_BANDS; bi++) {
-                            int bt = Math.max(0, rawTopPx + Math.round(totalH * progStops[bi]));
-                            int bb = Math.min(svH, rawTopPx + Math.round(totalH * progStops[bi + 1]));
-                            float bw = (bi < progWeights.length) ? progWeights[bi] : 0.19f;
+                            int bt = liveStartY;
+                            int bb = Math.min(svH, rawTopPx + Math.round(totalH * progEndStops[bi]));
+                            float bw = (bi < progWeights.length) ? progWeights[bi] : 0.17f;
                             int wantRad = (bb > bt && right > left)
                                     ? Math.max(2, Math.round(blurPx * bw * effAlpha)) : 0;
                             boolean wantVis = (wantRad > 0 && bb > bt && right > left);
@@ -10093,7 +10437,7 @@ public final class CouiBrowserUiEnhancer {
                                 if (tx == null) tx = new SurfaceControl.Transaction();
                                 tmpCrop.set(left, bt, right, bb);
                                 tx.setCrop(bsc, tmpCrop);
-                                tx.setLayer(bsc, 2);
+                                tx.setLayer(bsc, 2 + bi);
                                 tx.setAlpha(bsc, effAlpha);
                                 M_SET_CORNER_RADIUS.invoke(tx, bsc, 0f);
                                 M_SET_BLUR_RADIUS.invoke(tx, bsc, wantRad);
@@ -10410,6 +10754,11 @@ public final class CouiBrowserUiEnhancer {
 
         private final Activity activity;
         private final SurfaceViewBlurController blurController;
+        private final AddressBarInitialBlurEngine initialBlurEngine = new AddressBarInitialBlurEngine();
+        private boolean lockedEdgeToEdgeForPage = false;
+        private boolean restoringTopControlsForPage = false;
+        private long lastPushShownMs = 0L;
+        private int lastInitialBlurContentOff = -1;
         private AudioManager audioManager;
         private boolean audioManagerInit = false;
         private final long createdAtMs = SystemClock.uptimeMillis();
@@ -11042,11 +11391,15 @@ public final class CouiBrowserUiEnhancer {
             if (inNtp || inTabSwitcher) return origConstraints;
             Object activeTab = getActiveTabFromBcm();
             if (activeTab != null && tab != null && tab != activeTab) return origConstraints;
-            // Always keep Blink's BrowserControlsState = HIDDEN (contentOff = 0) on eligible web tabs so
-            // webpages flow edge-to-edge behind y=0..320 with ZERO solid white 317px compositor slab at
-            // rest, during scroll, on scroll-up reveal, and when omnibox focus opens!
             if (isEligibleWebTab(tab)) {
-                return 2; // BrowserControlsState.HIDDEN
+                // Hybrid address-bar-initial-blur-engine:
+                // - Restoring top-of-page (scrollY==0 / fresh navigation): SHOWN (1) until contentOff reaches headerH,
+                //   then immediately switches to BOTH (3) so downward scroll collapses contentOff -> 0 smoothly!
+                // - Once scrolled past header (lockedEdgeToEdgeForPage): HIDDEN (2) permanently so mid-page
+                //   scroll-up reveal and omnibox focus NEVER produce a solid white 320px compositor slab!
+                if (lockedEdgeToEdgeForPage) return 2;
+                if (restoringTopControlsForPage) return 1;
+                return 3;
             }
             return origConstraints;
         }
@@ -11061,14 +11414,46 @@ public final class CouiBrowserUiEnhancer {
             Object tab = getActiveTabFromBcm();
             if (!isEligibleWebTab(tab)) return;
             try {
-                // Keep Blink contentOff=0 (HIDDEN) permanently on web tabs so our floating progressive glass
-                // address bar overlays live webpage content with ZERO white margin push-down!
-                lastPushHideMs = SystemClock.uptimeMillis();
-                tkfUpdateMethod.invoke(null, 2, tab, animate);
+                int targetState;
+                if (lockedEdgeToEdgeForPage || hide) {
+                    restoringTopControlsForPage = false;
+                    targetState = 2; // BrowserControlsState.HIDDEN
+                    lastPushHideMs = SystemClock.uptimeMillis();
+                } else if (forceShownOnShow) {
+                    restoringTopControlsForPage = true;
+                    targetState = 1; // BrowserControlsState.SHOWN -> actively expands contentOff 0 -> headerH
+                    lastPushShownMs = SystemClock.uptimeMillis();
+                } else {
+                    restoringTopControlsForPage = false;
+                    targetState = 3; // BrowserControlsState.BOTH -> natural finger-tracked scroll collapse
+                }
+                tkfUpdateMethod.invoke(null, targetState, tab, animate);
                 lastEffYAtWebUpdate = Integer.MIN_VALUE;
             } catch (Throwable t) {
                 Log.w(TAG, "pushChromiumBrowserControls err", t);
             }
+        }
+
+        private void syncInitialBlurHeaderLive(int contentOffPx, boolean allowCaptureTrigger) {
+            int off = (inNtp || inTabSwitcher || lastFullscreenState) ? 0 : Math.max(0, contentOffPx);
+            blurController.setInitialBlurContentOffsetPx(off);
+            if (cachedControlContainer instanceof ViewGroup) {
+                View gv = cachedControlContainer.findViewWithTag(HEADER_GLASS_TAG);
+                if (gv instanceof CouiHeaderGlassView) {
+                    initialBlurEngine.setInvalidateTarget(gv);
+                    ((CouiHeaderGlassView) gv).glass.setInitialBlurEngine(initialBlurEngine, off);
+                }
+            }
+            if (allowCaptureTrigger && off >= 24 && !inNtp && !inTabSwitcher && !lastFullscreenState) {
+                SurfaceView sv = blurController.getPrimarySurfaceView();
+                int hdrH = getLiveTopControlsHeightPx();
+                boolean returnedToTop = (lastInitialBlurContentOff >= 0 && lastInitialBlurContentOff <= 8 && off >= hdrH - 12);
+                boolean needsFirst = (!initialBlurEngine.hasBitmap() && !initialBlurEngine.hasScheduledCapture());
+                if (sv != null && (returnedToTop || needsFirst)) {
+                    initialBlurEngine.scheduleEventCapture(sv, off, hdrH, needsFirst);
+                }
+            }
+            lastInitialBlurContentOff = off;
         }
 
         private static String stripUrlFragment(String url) {
@@ -11084,6 +11469,10 @@ public final class CouiBrowserUiEnhancer {
                 lastUserInteractionMs = now;
                 webAccumDownPx = 0f;
                 webAccumUpPx = 0f;
+                if (restoringTopControlsForPage && !lockedEdgeToEdgeForPage) {
+                    restoringTopControlsForPage = false;
+                    pushChromiumBrowserControls(false, false, false);
+                }
             } else {
                 lastTouchUpMs = now;
                 webAccumDownPx = 0f;
@@ -11143,7 +11532,26 @@ public final class CouiBrowserUiEnhancer {
             float revealThresh = dpF(activity, REVEAL_SCROLL_THRESHOLD_DP);
 
             if (effDelta > 0) {
-                // Scrolling DOWN into webpage content
+                // Scrolling DOWN into webpage content: ignore programmatic page-load JS scrolls without user touch!
+                boolean userDriven = isFingerDown || webFingerDown || (now - lastTouchUpMs < 1400L);
+                if (!userDriven) {
+                    webAccumDownPx = 0f;
+                    return;
+                }
+                int liveOff = getLiveContentOffsetPx();
+                if (!lockedEdgeToEdgeForPage && liveOff <= 8 && newScrollYPx > Math.max(36, getLiveTopControlsHeightPx() / 4)) {
+                    lockedEdgeToEdgeForPage = true;
+                    pushChromiumBrowserControls(true, false, false);
+                }
+                // While Blink is still collapsing contentOff (320 -> 0) from scrollY == 0, keep the address bar
+                // visible at y=0 so the reflected initial blur smoothly hands off to live hardware blur first!
+                if (liveOff > 12 && !lockedEdgeToEdgeForPage) {
+                    webAccumDownPx = 0f;
+                    webAccumUpPx = 0f;
+                    syncInitialBlurHeaderLive(liveOff, false);
+                    blurController.update();
+                    return;
+                }
                 webAccumDownPx += effDelta;
                 if (webAccumDownPx > dpF(activity, 6f)) {
                     webAccumUpPx = 0f;
@@ -11161,6 +11569,10 @@ public final class CouiBrowserUiEnhancer {
                 webAccumUpPx += upDelta;
                 if (webAccumUpPx > deadzone) {
                     webAccumDownPx = 0f;
+                }
+                if (lockedEdgeToEdgeForPage && newScrollYPx <= 4) {
+                    lockedEdgeToEdgeForPage = false;
+                    pushChromiumBrowserControls(false, true, true);
                 }
                 if (barsHiddenByScroll && (webAccumUpPx >= revealThresh || (newScrollYPx <= 4 && webAccumUpPx >= deadzone))) {
                     lastScrollDir = 1;
@@ -11195,6 +11607,10 @@ public final class CouiBrowserUiEnhancer {
             if (action == MotionEvent.ACTION_DOWN) {
                 lastUserInteractionMs = now;
                 isFingerDown = true;
+                if (restoringTopControlsForPage && !lockedEdgeToEdgeForPage) {
+                    restoringTopControlsForPage = false;
+                    pushChromiumBrowserControls(false, false, false);
+                }
                 touchLockedVertical = false;
                 touchStartX = rx;
                 touchStartY = ry;
@@ -11267,6 +11683,12 @@ public final class CouiBrowserUiEnhancer {
 
             if (dy < 0f) {
                 // Finger swiping UP = webpage scrolling DOWN
+                int liveOff = getLiveContentOffsetPx();
+                if (liveOff > 12 && !lockedEdgeToEdgeForPage) {
+                    touchAccumDownPx = 0f;
+                    touchAccumUpPx = 0f;
+                    return;
+                }
                 touchAccumDownPx += (-dy);
                 if (touchAccumDownPx > dpF(activity, 6f)) {
                     touchAccumUpPx = 0f;
@@ -11335,7 +11757,7 @@ public final class CouiBrowserUiEnhancer {
                 if (cachedBcmRef == null || cachedBcmRef.get() != browserControlsManager) {
                     cachedBcmRef = new java.lang.ref.WeakReference<Object>(browserControlsManager);
                 }
-                if (rawTopOffsetPx != 0 || barsHiddenByScroll) {
+                if (!bcmReflectInit) {
                     ensureBcmReflection(browserControlsManager);
                 }
             }
@@ -11367,6 +11789,22 @@ public final class CouiBrowserUiEnhancer {
                 lastContentOffDecreaseMs = now;
             }
             lastContentOffSample = liveContentOff;
+            syncInitialBlurHeaderLive(liveContentOff, true);
+            blurController.update();
+
+            if (!lockedEdgeToEdgeForPage && liveContentOff <= 8
+                    && lastWebScrollYPx > Math.max(36, getLiveTopControlsHeightPx() / 4)) {
+                lockedEdgeToEdgeForPage = true;
+                pushChromiumBrowserControls(true, false, false);
+            }
+            // While initial scroll is smoothly collapsing Blink's contentOff (320 -> 0), keep the address bar
+            // pinned at y = 0 so the mirrored initial blur glides seamlessly into live hardware blur!
+            if (!lockedEdgeToEdgeForPage && liveContentOff > 12 && !barsHiddenByScroll) {
+                controlsAccumDownPx = 0f;
+                controlsAccumUpPx = 0f;
+                applyClampedTopTranslation();
+                return;
+            }
 
             // Kill Chromium's post-collapse bounce (contentOff jumping 0 -> +13 -> 317 right after
             // hitting 0 while barsHiddenByScroll == true and user is NOT scrolling upward).
@@ -11403,7 +11841,12 @@ public final class CouiBrowserUiEnhancer {
             int headerH = controlContainer.getHeight();
 
             if (delta < 0) {
-                // Scrolling down
+                // Scrolling down: ignore synthetic/programmatic cold-start offset jumps without user touch!
+                if (!activeFinger && (now - lastTouchUpMs > 1400L)) {
+                    controlsAccumDownPx = 0f;
+                    applyClampedTopTranslation();
+                    return;
+                }
                 controlsAccumDownPx += (-delta);
                 if (controlsAccumDownPx > dpF(activity, 6f)) {
                     controlsAccumUpPx = 0f;
@@ -11660,6 +12103,7 @@ public final class CouiBrowserUiEnhancer {
                         viewBackdropValid = false;
                         viewBackdropDirty = true;
                         lastViewScrollHash = 0;
+                        initialBlurEngine.invalidateAndClear();
                         styleNtpColors(activity, decor, isDark);
                         decor.post(new Runnable() {
                             @Override
@@ -11853,6 +12297,8 @@ public final class CouiBrowserUiEnhancer {
                             setLeftBackToAddTarget(false);
                             viewBackdropValid = false;
                             viewBackdropDirty = true;
+                            lockedEdgeToEdgeForPage = false;
+                            initialBlurEngine.invalidateAndClear();
                             if (tabContextFlyoutOverlay != null && tabContextFlyoutOverlay.isOpen()) {
                                 tabContextFlyoutOverlay.dismiss();
                             }
@@ -11885,6 +12331,10 @@ public final class CouiBrowserUiEnhancer {
                         viewBackdropValid = false;
                         viewBackdropDirty = true;
                         lastViewScrollHash = 0;
+                        if (!inNtp) {
+                            lockedEdgeToEdgeForPage = false;
+                            initialBlurEngine.invalidateAndClear();
+                        }
                         // Sprint 3: Apply NTP wallpaper & hide opaque control_container synchronously on frame 0
                         // (eliminates 1-frame white flash on direct Webpage -> Home transitions!)
                         boolean ntpWpNow = styleNtpColors(activity, decor, isDark);
@@ -11940,6 +12390,9 @@ public final class CouiBrowserUiEnhancer {
                             if (navigatedToNewPage) {
                                 lastEffYAtWebUpdate = Integer.MIN_VALUE;
                                 lastWebScrollYPx = 0;
+                                lockedEdgeToEdgeForPage = false;
+                                initialBlurEngine.invalidateAndClear();
+                                pushChromiumBrowserControls(false, false, true);
                                 if (barsHiddenByScroll) {
                                     setBarsHiddenByScroll(false, "url-nav");
                                 }
@@ -12020,10 +12473,10 @@ public final class CouiBrowserUiEnhancer {
                         if (urlFocused) {
                             blurController.setSlot(SurfaceViewBlurController.SLOT_ADDRESS_BAR, null, -1f, 0);
                             View locV = decor.findViewById(ID_LOCATION_BAR);
-                            blurController.setSlot(SurfaceViewBlurController.SLOT_LOCATION_CAPSULE, locV, 0f, 15);
-                            blurController.setSlot(SurfaceViewBlurController.SLOT_OMNIBOX_BACKDROP, decor, -1f, 4);
+                            blurController.setSlot(SurfaceViewBlurController.SLOT_LOCATION_CAPSULE, locV, 0f, 18);
+                            blurController.setSlot(SurfaceViewBlurController.SLOT_OMNIBOX_BACKDROP, decor, -1f, 16);
                             View dropV = decor.findViewById(ID_OMNIBOX_SUGGESTIONS_DROPDOWN);
-                            blurController.setSlot(SurfaceViewBlurController.SLOT_OMNIBOX_CARD, dropV, 22f, 15);
+                            blurController.setSlot(SurfaceViewBlurController.SLOT_OMNIBOX_CARD, dropV, 22f, 20);
                         } else {
                             blurController.setSlot(SurfaceViewBlurController.SLOT_ADDRESS_BAR, cachedControlContainer, -1f, 13);
                             blurController.setSlot(SurfaceViewBlurController.SLOT_LOCATION_CAPSULE, null, 0f, 0);
@@ -12040,13 +12493,30 @@ public final class CouiBrowserUiEnhancer {
                     if (barsHiddenByScroll && shouldForceShowBars(decor)) {
                         setBarsHiddenByScroll(false);
                     }
-                    // Keep Blink's top contentOffset permanently collapsed (0px) on eligible web tabs so
-                    // webpages always flow edge-to-edge behind our translucent progressive glass header!
+                    // Hybrid BrowserControls + address-bar-initial-blur-engine sync:
+                    // - Once scrolled mid-page (lockedEdgeToEdgeForPage), keep contentOff = 0 permanently (zero white slab).
+                    // - At scrollY <= 4 (!lockedEdgeToEdgeForPage), ensure Blink expands contentOff -> headerH via SHOWN (1)
+                    //   and then releases back to BOTH (3) once settled so downward scroll collapses smoothly with zero jump!
                     if (!isInViewBackdropMode() && !isFullscreen) {
                         int liveOff = getLiveContentOffsetPx();
-                        if (liveOff > 2 && (now - lastPushHideMs >= 300L)) {
-                            pushChromiumBrowserControls(true, false, false);
+                        int hdrH = getLiveTopControlsHeightPx();
+                        if (lockedEdgeToEdgeForPage) {
+                            if (liveOff > 2 && (now - lastPushHideMs >= 300L)) {
+                                pushChromiumBrowserControls(true, false, false);
+                            }
+                        } else {
+                            if (restoringTopControlsForPage && liveOff >= hdrH - 6) {
+                                restoringTopControlsForPage = false;
+                                pushChromiumBrowserControls(false, false, false);
+                            } else if (!restoringTopControlsForPage && lastWebScrollYPx <= 4 && !barsHiddenByScroll
+                                    && !isFingerDown && !webFingerDown && liveOff < hdrH - 12
+                                    && (now - lastPushShownMs >= 450L) && (now - lastTouchUpMs >= 300L)) {
+                                pushChromiumBrowserControls(false, true, true);
+                            }
                         }
+                        syncInitialBlurHeaderLive(liveOff, true);
+                    } else {
+                        syncInitialBlurHeaderLive(0, false);
                     }
                     if (cachedControlContainer != null) {
                         float clampedTopY = computeClampedTopTransY();
@@ -12245,6 +12715,7 @@ public final class CouiBrowserUiEnhancer {
             removeCallbacks(mediaBlurRecheckRunnable);
             removeCallbacks(verifyHiddenSettledRunnable);
             getViewTreeObserver().removeOnPreDrawListener(preDrawListener);
+            initialBlurEngine.release();
             blurController.releaseAll();
             super.onDetachedFromWindow();
         }
