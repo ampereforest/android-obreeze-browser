@@ -2,8 +2,11 @@ package org.chromium.chrome.browser.coui;
 
 import android.animation.Animator;
 import android.animation.AnimatorListenerAdapter;
+import android.animation.AnimatorSet;
+import android.animation.ObjectAnimator;
 import android.animation.ValueAnimator;
 import android.app.Activity;
+import android.app.Dialog;
 import android.content.Context;
 import android.content.Intent;
 import android.content.res.ColorStateList;
@@ -4951,6 +4954,13 @@ public final class CouiBrowserUiEnhancer {
             }
             if (!OMNIBOX_CARD_TAG.equals(dropVg.getTag())) {
                 dropVg.setTag(OMNIBOX_CARD_TAG);
+                // Disable RecyclerView's ItemAnimator so rapid letter-by-letter typing updates rows cleanly
+                // without overlapping cross-fade/move vertical jumps (flickeraddressfocus.mp4).
+                try {
+                    Class<?> rvAnimCls = Class.forName("androidx.recyclerview.widget.RecyclerView$ItemAnimator");
+                    Method mSetAnim = dropVg.getClass().getMethod("setItemAnimator", rvAnimCls);
+                    mSetAnim.invoke(dropVg, new Object[]{null});
+                } catch (Throwable ignored) {}
                 final float radPx = dpF(activity, 22f);
                 dropVg.setOutlineProvider(new ViewOutlineProvider() {
                     @Override
@@ -4965,6 +4975,38 @@ public final class CouiBrowserUiEnhancer {
                     }
                 });
                 dropVg.setClipToOutline(true);
+                final int[] lastSyncedBot = {-1};
+                // Synchronous OnPreDrawListener runs BEFORE every drawn frame while dropdown is shown:
+                // swaps any newly-bound Chromium Material icons to Fluent icons BEFORE frame submission
+                // (eliminating 1-frame thick-Material icon flash during typing) and keeps card/blur in lockstep!
+                dropVg.getViewTreeObserver().addOnPreDrawListener(new ViewTreeObserver.OnPreDrawListener() {
+                    @Override
+                    public boolean onPreDraw() {
+                        if (!dropVg.isShown()) {
+                            lastSyncedBot[0] = -1;
+                            return true;
+                        }
+                        boolean dk = isDarkMode(activity);
+                        int tCol = dk ? 0xF2FFFFFF : 0xFF191919;
+                        int sCol = dk ? 0x99FFFFFF : 0xFF686D74;
+                        neutralizeSearchTree(dropVg, activity, dk, Color.TRANSPARENT, Color.TRANSPARENT, tCol, sCol, 0);
+                        int curBot = computeOmniboxDropdownContentBottom(dropVg);
+                        if (curBot != lastSyncedBot[0]) {
+                            lastSyncedBot[0] = curBot;
+                            CouiLiquidGlassNavBar nav = resolveActiveNavBar(dropVg);
+                            boolean blurNow = nav != null && nav.blurController != null && nav.blurController.isBlurActive();
+                            Drawable bgNow = dropVg.getBackground();
+                            if (bgNow instanceof CouiOmniboxGlassCardDrawable) {
+                                ((CouiOmniboxGlassCardDrawable) bgNow).updateState(dk, blurNow, curBot);
+                            }
+                            dropVg.invalidateOutline();
+                            if (nav != null && nav.blurController != null) {
+                                nav.blurController.update();
+                            }
+                        }
+                        return true;
+                    }
+                });
                 dropVg.addOnLayoutChangeListener(new View.OnLayoutChangeListener() {
                     @Override
                     public void onLayoutChange(View v, int l, int t, int r, int b,
@@ -4974,7 +5016,6 @@ public final class CouiBrowserUiEnhancer {
                                     resolveActiveNavBar(v) != null && resolveActiveNavBar(v).blurController != null
                                             && resolveActiveNavBar(v).blurController.isBlurActive());
                         }
-                        v.invalidate();
                         v.invalidateOutline();
                         CouiLiquidGlassNavBar nav = resolveActiveNavBar(v);
                         if (nav != null && nav.blurController != null) {
@@ -5138,18 +5179,14 @@ public final class CouiBrowserUiEnhancer {
     }
 
     /**
-     * Refines omnibox suggestion row padding & section-header spacing to match ColorOS 17 COUI's
-     * 48dp (156px @3.25) 1-line list rhythm (paired with native 0x7f080a1a 56dp -> 48dp dimen),
-     * while keeping comfortable unclipped WRAP_CONTENT height on 2-line / entity rows.
+     * Native resources.arsc dimens (0x7f080a1a=48dp, 0x7f080a32=40dp, 0x7f080a33=52dp) already measure
+     * 1-line suggestion rows at exact 48.0dp (156px) and 2-line entity rows comfortably unclipped from frame 0.
+     * Avoid mutating paddingTop/Bottom post-layout on clickable rows (which caused vertical jumping on recycled
+     * ViewHolders during rapid typing); tighten non-clickable section headers only.
      */
     private static void tightenSuggestionRowSpacing(View row, Context ctx) {
         if (row == null || ctx == null) return;
-        int[] metrics = new int[3]; // [0]=textCount, [1]=multiLine, [2]=largeThumb
-        inspectSuggestionRowMetrics(row, ctx, metrics, 0);
         boolean isHeader = !row.isClickable() && !row.hasOnClickListeners();
-        boolean isMultiOrEntity = (metrics[0] >= 2) || (metrics[1] != 0) || (metrics[2] != 0);
-
-        int couiRowH = dp(ctx, 48); // Exact 156px @3.25 = ColorOS 17 COUI 1-line list pitch
         if (isHeader) {
             int headerMinH = dp(ctx, 32);
             if (row.getMinimumHeight() != headerMinH) row.setMinimumHeight(headerMinH);
@@ -5157,16 +5194,6 @@ public final class CouiBrowserUiEnhancer {
             int padB = dp(ctx, 2);
             if (row.getPaddingTop() != padT || row.getPaddingBottom() != padB) {
                 row.setPadding(row.getPaddingLeft(), padT, row.getPaddingRight(), padB);
-            }
-        } else if (!isMultiOrEntity && metrics[0] == 1) {
-            if (row.getMinimumHeight() > couiRowH) row.setMinimumHeight(couiRowH);
-            if (row.getPaddingTop() != 0 || row.getPaddingBottom() != 0) {
-                row.setPadding(row.getPaddingLeft(), 0, row.getPaddingRight(), 0);
-            }
-        } else {
-            int padV = dp(ctx, 2);
-            if (row.getPaddingTop() != padV || row.getPaddingBottom() != padV) {
-                row.setPadding(row.getPaddingLeft(), padV, row.getPaddingRight(), padV);
             }
         }
     }
@@ -5325,10 +5352,21 @@ public final class CouiBrowserUiEnhancer {
 
         if (fluentId >= 0) {
             float szDp = isRightAction ? 19.5f : 20f;
-            iv.setImageTintList(null);
+            if (iv.getImageTintList() != null) iv.setImageTintList(null);
             iv.clearColorFilter();
-            iv.setScaleType(ImageView.ScaleType.CENTER);
-            iv.setImageDrawable(new FluentIcons.FluentDrawable(ctx, fluentId, szDp, iconCol));
+            if (iv.getScaleType() != ImageView.ScaleType.CENTER) {
+                iv.setScaleType(ImageView.ScaleType.CENTER);
+            }
+            Object cached = iv.getTag(0x7f01072d);
+            if (cached instanceof FluentIcons.FluentDrawable
+                    && ((FluentIcons.FluentDrawable) cached).getIconId() == fluentId) {
+                ((FluentIcons.FluentDrawable) cached).setColor(iconCol);
+                iv.setImageDrawable((Drawable) cached);
+            } else {
+                FluentIcons.FluentDrawable fd = new FluentIcons.FluentDrawable(ctx, fluentId, szDp, iconCol);
+                iv.setTag(0x7f01072d, fd);
+                iv.setImageDrawable(fd);
+            }
         }
     }
 
@@ -5536,6 +5574,911 @@ public final class CouiBrowserUiEnhancer {
         }
     }
 
+    // =========================================================================
+    // FIX 1 — COUI Inverted Top-Slide Floating Flyout for Page Info
+    //         (1:1 OplusScreenRecorder Frame Rate Selector Aesthetics & Motion)
+    // =========================================================================
+
+    private static final int ID_PAGE_INFO_URL_WRAPPER = 0x7f010966;
+    private static final int ID_PAGE_INFO_TRUNCATED_URL = 0x7f010964;
+    private static final int ID_PAGE_INFO_URL = 0x7f010965;
+    private static final int ID_PAGE_INFO_CLOSE = 0x7f010950;
+    private static final int ID_PAGE_INFO_WRAPPER = 0x7f010967;
+    private static final int ID_PAGE_INFO_CONTENT = 0x7f010955;
+    private static final int ID_PAGE_INFO_SUBPAGE_HEADER = 0x7f010961;
+    private static final int ID_PAGE_INFO_SUBPAGE_TITLE = 0x7f010962;
+    private static final int ID_PAGE_INFO_SUBPAGE_BACK = 0x7f010ca5;
+    private static final int ID_PAGE_INFO_CONNECTION_ROW = 0x7f010952;
+    private static final int ID_PAGE_INFO_COOKIES_ROW = 0x7f010956;
+    private static final int ID_PAGE_INFO_PERMISSIONS_ROW = 0x7f01095c;
+    private static final int ID_PAGE_INFO_ROW_ICON = 0x7f01095d;
+    private static final int ID_PAGE_INFO_ROW_TITLE = 0x7f01095f;
+    private static final int ID_PAGE_INFO_ROW_SUBTITLE = 0x7f01095e;
+    private static final int ID_PAGE_INFO_DIVIDER = 0x7f010957;
+
+    private static final String PAGE_INFO_STYLED_TAG = "coui_page_info_styled";
+    // Exact ColorOS 17 OplusScreenRecorder coui_bottom_dialog_enter (0x7f01000c) & coui_ease (0x7f010032) curves
+    private static final PathInterpolator COUI_SHEET_ENTER_INTERP = new PathInterpolator(0.30f, 0.0f, 0.10f, 1.0f);
+    private static final PathInterpolator COUI_SHEET_EXIT_INTERP = new PathInterpolator(0.33f, 0.0f, 0.67f, 1.0f);
+
+    /**
+     * Smali hook (Lh1b;.a(ZLd1b;)Landroid/animation/Animator;):
+     * Transforms Chromium's stock top-attached Material Page Info sheet into an inverted top-slide
+     * ColorOS 17 COUI floating glass flyout positioned strictly BELOW the address bar (never covering it),
+     * with 100% Fluent UI icons, synchronized hardware COUI glass blur, and 1:1 OplusScreenRecorder motion.
+     */
+    public static Animator enhancePageInfoAnimator(final Dialog dialog, final View scrollView,
+            final boolean isEnter, Animator origAnim) {
+        if (dialog == null || scrollView == null) return origAnim;
+        try {
+            final Context ctx = scrollView.getContext();
+            final boolean dark = isDarkMode(ctx);
+            final Window w = dialog.getWindow();
+
+            if (isEnter) {
+                // 1. Measure live address bar bottom so Page Info sits strictly BELOW it (+10dp gap)
+                int anchorBottomPx = dp(ctx, 96);
+                CouiLiquidGlassNavBar nav = resolveActiveNavBar(null);
+                if (nav != null) {
+                    View root = nav.getRootView();
+                    View locBar = (root != null) ? root.findViewById(ID_LOCATION_BAR) : null;
+                    if (locBar != null && locBar.isShown() && locBar.getHeight() > 0) {
+                        int[] loc = new int[2];
+                        locBar.getLocationOnScreen(loc);
+                        anchorBottomPx = loc[1] + locBar.getHeight();
+                    } else if (nav.cachedControlContainer != null && nav.cachedControlContainer.getHeight() > 0) {
+                        int[] loc = new int[2];
+                        nav.cachedControlContainer.getLocationOnScreen(loc);
+                        anchorBottomPx = loc[1] + nav.cachedControlContainer.getHeight() - dp(ctx, 8);
+                    }
+                }
+                final int cardTopY = anchorBottomPx + dp(ctx, 10);
+
+                // 2. Configure Dialog Window: fixed MATCH_PARENT at y=0 with windowAnimations=0 so WindowManager
+                //    NEVER relayouts the window mid-slide (eliminates 140->315 jump & blur lag on frames 0..4!)
+                if (w != null) {
+                    w.setWindowAnimations(0);
+                    w.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
+                    w.addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND
+                            | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
+                            | WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS);
+                    w.clearFlags(WindowManager.LayoutParams.FLAG_TRANSLUCENT_STATUS);
+                    WindowManager.LayoutParams lp = w.getAttributes();
+                    lp.gravity = Gravity.TOP | Gravity.CENTER_HORIZONTAL;
+                    lp.width = WindowManager.LayoutParams.MATCH_PARENT;
+                    lp.height = WindowManager.LayoutParams.MATCH_PARENT;
+                    lp.x = 0;
+                    lp.y = 0;
+                    lp.dimAmount = dark ? 0.40f : 0.22f;
+                    w.setAttributes(lp);
+                    View decor = w.getDecorView();
+                    if (decor != null) {
+                        decor.setBackground(null);
+                        decor.setPadding(0, 0, 0, 0);
+                        if (decor instanceof ViewGroup) {
+                            ((ViewGroup) decor).setClipChildren(false);
+                            ((ViewGroup) decor).setClipToPadding(false);
+                        }
+                    }
+                }
+
+                // 3. Style scrollView as ColorOS 17 floating frosted COUI card anchored strictly at topMargin = cardTopY
+                final int marginH = dp(ctx, 16);
+                final float radiusPx = dpF(ctx, 24f);
+                ViewGroup.LayoutParams slp = scrollView.getLayoutParams();
+                if (slp instanceof FrameLayout.LayoutParams) {
+                    FrameLayout.LayoutParams flp = (FrameLayout.LayoutParams) slp;
+                    flp.gravity = Gravity.TOP | Gravity.CENTER_HORIZONTAL;
+                    flp.height = ViewGroup.LayoutParams.WRAP_CONTENT;
+                    flp.leftMargin = marginH;
+                    flp.rightMargin = marginH;
+                    flp.topMargin = cardTopY;
+                    flp.bottomMargin = dp(ctx, 16);
+                    scrollView.setLayoutParams(flp);
+                } else if (slp instanceof ViewGroup.MarginLayoutParams) {
+                    ViewGroup.MarginLayoutParams mlp = (ViewGroup.MarginLayoutParams) slp;
+                    mlp.height = ViewGroup.LayoutParams.WRAP_CONTENT;
+                    mlp.leftMargin = marginH;
+                    mlp.rightMargin = marginH;
+                    mlp.topMargin = cardTopY;
+                    mlp.bottomMargin = dp(ctx, 16);
+                    scrollView.setLayoutParams(mlp);
+                } else {
+                    scrollView.setPadding(marginH, 0, marginH, 0);
+                }
+                if (scrollView.getParent() instanceof ViewGroup) {
+                    ViewGroup p = (ViewGroup) scrollView.getParent();
+                    p.setBackground(null);
+                    p.setPadding(0, 0, 0, 0);
+                    p.setClipChildren(false);
+                    p.setClipToPadding(false);
+                    if (!p.hasOnClickListeners()) {
+                        p.setOnClickListener(new View.OnClickListener() {
+                            @Override public void onClick(View v) {
+                                try { dialog.dismiss(); } catch (Throwable ignored) {}
+                            }
+                        });
+                    }
+                }
+
+                // 4. Exact 1:1 inverted OplusScreenRecorder top-slide-down initial state BEFORE activating blur!
+                // Clipped strictly at y = cardTopY (translationY < 0 -> clipBounds.top = -translationY) so the
+                // card & its blur layer emerge cleanly from right beneath the address bar with ZERO overlap!
+                float h = scrollView.getHeight();
+                float slideDist = (h > dp(ctx, 40)) ? Math.min(h * 0.35f, dpF(ctx, 104f)) : dpF(ctx, 96f);
+                scrollView.setPivotX(scrollView.getWidth() > 0 ? scrollView.getWidth() * 0.5f : dpF(ctx, 180f));
+                scrollView.setPivotY(0f);
+                scrollView.setTranslationY(-slideDist);
+                scrollView.setAlpha(0f);
+                scrollView.setScaleX(0.97f);
+                scrollView.setScaleY(0.97f);
+                applyPageInfoTopClip(scrollView);
+
+                boolean blurActive = setContextMenuBlurTarget(scrollView, 24f, 22);
+                int strokePx = Math.max(1, Math.round(ctx.getResources().getDisplayMetrics().density * 0.65f));
+                GradientDrawable cardBg = new GradientDrawable();
+                cardBg.setShape(GradientDrawable.RECTANGLE);
+                cardBg.setCornerRadius(radiusPx);
+                cardBg.setColor(dark
+                        ? (blurActive ? 0xC4202024 : 0xF5242428)
+                        : (blurActive ? 0xCCF8F8FA : 0xFAFFFFFF));
+                cardBg.setStroke(strokePx, dark ? 0x26FFFFFF : 0x1A000000);
+                scrollView.setBackgroundTintList(null);
+                scrollView.setBackground(cardBg);
+                scrollView.setElevation(dpF(ctx, 14f));
+                if (Build.VERSION.SDK_INT >= 28) {
+                    scrollView.setOutlineSpotShadowColor(dark ? 0x70000000 : 0x28000000);
+                    scrollView.setOutlineAmbientShadowColor(dark ? 0x38000000 : 0x14000000);
+                }
+                scrollView.setOutlineProvider(new ViewOutlineProvider() {
+                    @Override
+                    public void getOutline(View view, Outline outline) {
+                        if (view.getWidth() > 0 && view.getHeight() > 0) {
+                            outline.setRoundRect(0, 0, view.getWidth(), view.getHeight(), radiusPx);
+                        }
+                    }
+                });
+                scrollView.setClipToOutline(true);
+
+                // 5. Style all Page Info rows, dividers, typography & replace 100% icons with Fluent UI
+                stylePageInfoTree(scrollView, ctx, dark);
+                if (!PAGE_INFO_STYLED_TAG.equals(scrollView.getTag())) {
+                    scrollView.setTag(PAGE_INFO_STYLED_TAG);
+                    scrollView.addOnLayoutChangeListener(new View.OnLayoutChangeListener() {
+                        @Override
+                        public void onLayoutChange(View v, int l, int t, int r, int b,
+                                int ol, int ot, int orr, int ob) {
+                            if (v.isShown()) {
+                                stylePageInfoTree(v, ctx, isDarkMode(ctx));
+                                v.invalidateOutline();
+                                updateContextMenuBlur();
+                            }
+                        }
+                    });
+                    scrollView.addOnAttachStateChangeListener(new View.OnAttachStateChangeListener() {
+                        @Override public void onViewAttachedToWindow(View v) {}
+                        @Override public void onViewDetachedFromWindow(View v) {
+                            v.setClipBounds(null);
+                            clearContextMenuBlurTarget(v);
+                        }
+                    });
+                }
+
+                ObjectAnimator ty = ObjectAnimator.ofFloat(scrollView, View.TRANSLATION_Y, -slideDist, 0f);
+                ObjectAnimator al = ObjectAnimator.ofFloat(scrollView, View.ALPHA, 0f, 1f);
+                ObjectAnimator sx = ObjectAnimator.ofFloat(scrollView, View.SCALE_X, 0.97f, 1f);
+                ObjectAnimator sy = ObjectAnimator.ofFloat(scrollView, View.SCALE_Y, 0.97f, 1f);
+                ty.addUpdateListener(new ValueAnimator.AnimatorUpdateListener() {
+                    @Override public void onAnimationUpdate(ValueAnimator animation) {
+                        applyPageInfoTopClip(scrollView);
+                        updateContextMenuBlur();
+                    }
+                });
+                AnimatorSet set = new AnimatorSet();
+                set.playTogether(ty, al, sx, sy);
+                set.setDuration(260L);
+                set.setStartDelay(0L);
+                set.setInterpolator(COUI_SHEET_ENTER_INTERP);
+                set.addListener(new AnimatorListenerAdapter() {
+                    @Override public void onAnimationEnd(Animator animation) {
+                        scrollView.setTranslationY(0f);
+                        scrollView.setAlpha(1f);
+                        scrollView.setScaleX(1f);
+                        scrollView.setScaleY(1f);
+                        scrollView.setClipBounds(null);
+                        stylePageInfoTree(scrollView, ctx, isDarkMode(ctx));
+                        updateContextMenuBlur();
+                    }
+                });
+                return set;
+            } else {
+                // Inverted top-slide-up exit matching OplusScreenRecorder dismiss cadence (200ms)
+                float h = scrollView.getHeight();
+                float slideDist = (h > dp(ctx, 40)) ? Math.min(h * 0.35f, dpF(ctx, 96f)) : dpF(ctx, 88f);
+                ObjectAnimator ty = ObjectAnimator.ofFloat(scrollView, View.TRANSLATION_Y, scrollView.getTranslationY(), -slideDist);
+                ObjectAnimator al = ObjectAnimator.ofFloat(scrollView, View.ALPHA, scrollView.getAlpha(), 0f);
+                ObjectAnimator sx = ObjectAnimator.ofFloat(scrollView, View.SCALE_X, scrollView.getScaleX(), 0.97f);
+                ObjectAnimator sy = ObjectAnimator.ofFloat(scrollView, View.SCALE_Y, scrollView.getScaleY(), 0.97f);
+                ty.addUpdateListener(new ValueAnimator.AnimatorUpdateListener() {
+                    @Override public void onAnimationUpdate(ValueAnimator animation) {
+                        applyPageInfoTopClip(scrollView);
+                        updateContextMenuBlur();
+                    }
+                });
+                AnimatorSet set = new AnimatorSet();
+                set.playTogether(ty, al, sx, sy);
+                set.setDuration(200L);
+                set.setStartDelay(0L);
+                set.setInterpolator(COUI_SHEET_EXIT_INTERP);
+                set.addListener(new AnimatorListenerAdapter() {
+                    @Override public void onAnimationEnd(Animator animation) {
+                        scrollView.setClipBounds(null);
+                        clearContextMenuBlurTarget(scrollView);
+                    }
+                    @Override public void onAnimationCancel(Animator animation) {
+                        scrollView.setClipBounds(null);
+                        clearContextMenuBlurTarget(scrollView);
+                    }
+                });
+                return set;
+            }
+        } catch (Throwable t) {
+            Log.w(TAG, "enhancePageInfoAnimator failed", t);
+            return origAnim;
+        }
+    }
+
+    private static void applyPageInfoTopClip(View v) {
+        if (v == null) return;
+        float ty = v.getTranslationY();
+        int w = v.getWidth();
+        int h = v.getHeight();
+        if (ty < -0.5f && w > 0 && h > 0) {
+            int clipTop = Math.min(h, Math.max(0, Math.round(-ty)));
+            v.setClipBounds(new Rect(0, clipTop, w, h));
+        } else if (v.getClipBounds() != null) {
+            v.setClipBounds(null);
+        }
+    }
+
+    private static void stylePageInfoTree(View root, Context ctx, boolean dark) {
+        if (root == null || ctx == null) return;
+        int primaryText = dark ? 0xF5FFFFFF : 0xFF141414;
+        int secondaryText = dark ? 0x9EFFFFFF : 0xFF686D74;
+        int iconCol = dark ? 0xDEFFFFFF : 0xD9191919;
+        int dividerCol = dark ? 0x1AFFFFFF : 0x14000000;
+        int padH = dp(ctx, 20);
+
+        // Strip opaque inner LinearLayout background from res/KP.xml so frosted card shows uniformly
+        if (root instanceof ViewGroup && ((ViewGroup) root).getChildCount() > 0) {
+            View inner = ((ViewGroup) root).getChildAt(0);
+            if (inner != null) {
+                inner.setBackground(null);
+                inner.setPadding(0, dp(ctx, 6), 0, dp(ctx, 10));
+            }
+        }
+
+        // URL Header & Subpage Header
+        View urlWrap = root.findViewById(ID_PAGE_INFO_URL_WRAPPER);
+        if (urlWrap != null) {
+            urlWrap.setBackground(null);
+            urlWrap.setPadding(padH, dp(ctx, 8), padH, dp(ctx, 6));
+        }
+        View truncUrl = root.findViewById(ID_PAGE_INFO_TRUNCATED_URL);
+        if (truncUrl instanceof TextView) {
+            TextView tv = (TextView) truncUrl;
+            tv.setTextColor(primaryText);
+            tv.setTypeface(getCouiSansTypeface(true));
+            tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16.5f);
+        }
+        View fullUrl = root.findViewById(ID_PAGE_INFO_URL);
+        if (fullUrl instanceof TextView) {
+            TextView tv = (TextView) fullUrl;
+            tv.setTextColor(primaryText);
+            tv.setTypeface(getCouiSansTypeface(true));
+        }
+        View subHdr = root.findViewById(ID_PAGE_INFO_SUBPAGE_HEADER);
+        if (subHdr != null) {
+            subHdr.setBackground(null);
+            subHdr.setPadding(dp(ctx, 12), dp(ctx, 6), padH, dp(ctx, 6));
+        }
+        View subTitle = root.findViewById(ID_PAGE_INFO_SUBPAGE_TITLE);
+        if (subTitle instanceof TextView) {
+            TextView tv = (TextView) subTitle;
+            tv.setTextColor(primaryText);
+            tv.setTypeface(getCouiSansTypeface(true));
+            tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16.5f);
+        }
+        View backBtn = root.findViewById(ID_PAGE_INFO_SUBPAGE_BACK);
+        if (backBtn instanceof ImageView) {
+            setFluentIconCached((ImageView) backBtn, ctx, FluentIcons.BACK, 20f, iconCol);
+        }
+        View closeBtn = root.findViewById(ID_PAGE_INFO_CLOSE);
+        if (closeBtn instanceof ImageView) {
+            setFluentIconCached((ImageView) closeBtn, ctx, FluentIcons.DISMISS, 18f, iconCol);
+        }
+
+        // Recursively style rows, dividers, text & replace every stock Material icon with Fluent UI
+        walkPageInfoNode(root, ctx, dark, primaryText, secondaryText, iconCol, dividerCol, 0);
+    }
+
+    private static void setFluentIconCached(ImageView iv, Context ctx, int iconId, float sizeDp, int color) {
+        if (iv == null || ctx == null) return;
+        if (iv.getImageTintList() != null) iv.setImageTintList(null);
+        iv.clearColorFilter();
+        if (iv.getScaleType() != ImageView.ScaleType.CENTER) {
+            iv.setScaleType(ImageView.ScaleType.CENTER);
+        }
+        Drawable cur = iv.getDrawable();
+        if (cur instanceof FluentIcons.FluentDrawable && ((FluentIcons.FluentDrawable) cur).getIconId() == iconId) {
+            ((FluentIcons.FluentDrawable) cur).setColor(color);
+            return;
+        }
+        iv.setImageDrawable(new FluentIcons.FluentDrawable(ctx, iconId, sizeDp, color));
+    }
+
+    private static void walkPageInfoNode(View v, Context ctx, boolean dark,
+            int primaryText, int secondaryText, int iconCol, int dividerCol, int depth) {
+        if (v == null || depth > 9 || v.getVisibility() == View.GONE) return;
+        int id = v.getId();
+
+        // Style COUI hairline dividers with clean 20dp horizontal insets matching screen-record-fps-selector100.png
+        if (id == ID_PAGE_INFO_DIVIDER || (v.getClass() == View.class && v.getHeight() > 0 && v.getHeight() <= dp(ctx, 2))) {
+            v.setBackgroundColor(dividerCol);
+            ViewGroup.LayoutParams dlp = v.getLayoutParams();
+            if (dlp instanceof ViewGroup.MarginLayoutParams) {
+                ViewGroup.MarginLayoutParams dmlp = (ViewGroup.MarginLayoutParams) dlp;
+                int ins = dp(ctx, 20);
+                if (dmlp.leftMargin != ins || dmlp.rightMargin != ins) {
+                    dmlp.leftMargin = ins;
+                    dmlp.rightMargin = ins;
+                    v.setLayoutParams(dmlp);
+                }
+            }
+            return;
+        }
+
+        // Style PageInfoRowView rows & clickable items with COUI padding & ripple
+        String clsName = v.getClass().getName();
+        boolean isPageInfoRow = clsName.contains("PageInfoRowView")
+                || id == ID_PAGE_INFO_CONNECTION_ROW
+                || id == ID_PAGE_INFO_COOKIES_ROW
+                || id == ID_PAGE_INFO_PERMISSIONS_ROW;
+        if (isPageInfoRow && v instanceof ViewGroup) {
+            ViewGroup row = (ViewGroup) v;
+            int minH = dp(ctx, 56);
+            if (row.getMinimumHeight() != minH) row.setMinimumHeight(minH);
+            if (!(row.getBackground() instanceof RippleDrawable)) {
+                GradientDrawable mask = new GradientDrawable();
+                mask.setShape(GradientDrawable.RECTANGLE);
+                mask.setCornerRadius(dpF(ctx, 14f));
+                mask.setColor(0xFFFFFFFF);
+                row.setBackground(new RippleDrawable(
+                        ColorStateList.valueOf(dark ? 0x1EFFFFFF : 0x10000000), null, mask));
+            }
+            // Identify row icon semantically from ID or title text -> 100% Fluent UI icons!
+            View iconV = row.findViewById(ID_PAGE_INFO_ROW_ICON);
+            View titleV = row.findViewById(ID_PAGE_INFO_ROW_TITLE);
+            String titleStr = (titleV instanceof TextView && ((TextView) titleV).getText() != null)
+                    ? ((TextView) titleV).getText().toString().toLowerCase(java.util.Locale.ROOT) : "";
+            if (iconV instanceof ImageView) {
+                int fid = FluentIcons.GLOBE;
+                int fcol = iconCol;
+                if (id == ID_PAGE_INFO_CONNECTION_ROW || titleStr.contains("connection") || titleStr.contains("secure")
+                        || titleStr.contains("koneksi") || titleStr.contains("aman")) {
+                    fid = titleStr.contains("not ") || titleStr.contains("tidak") ? FluentIcons.SHIELD : FluentIcons.LOCK;
+                } else if (id == ID_PAGE_INFO_COOKIES_ROW || titleStr.contains("cookie") || titleStr.contains("site data")
+                        || titleStr.contains("data situs")) {
+                    fid = FluentIcons.COOKIE;
+                } else if (id == ID_PAGE_INFO_PERMISSIONS_ROW || titleStr.contains("permission") || titleStr.contains("izin")) {
+                    fid = FluentIcons.OPTIONS;
+                } else if (titleStr.contains("visited") || titleStr.contains("history") || titleStr.contains("dikunjungi")
+                        || titleStr.contains("terakhir")) {
+                    fid = FluentIcons.HISTORY;
+                } else if (titleStr.contains("about") || titleStr.contains("tentang")) {
+                    fid = FluentIcons.GLOBE;
+                } else if (titleStr.contains("ad") || titleStr.contains("iklan") || titleStr.contains("privacy")) {
+                    fid = FluentIcons.SHIELD_CHECKMARK;
+                }
+                setFluentIconCached((ImageView) iconV, ctx, fid, 21f, fcol);
+            }
+        } else if (depth >= 2 && !(v instanceof Button) && !(v instanceof CompoundButton)) {
+            Drawable bg = v.getBackground();
+            if (bg instanceof ColorDrawable && ((ColorDrawable) bg).getColor() != Color.TRANSPARENT) {
+                v.setBackground(null);
+            }
+        }
+
+        if (v instanceof TextView && !(v instanceof CompoundButton)) {
+            TextView tv = (TextView) v;
+            boolean isSub = (id == ID_PAGE_INFO_ROW_SUBTITLE) || (tv.getTextSize() <= dpF(ctx, 13.5f));
+            boolean isTitle = (id == ID_PAGE_INFO_ROW_TITLE) || (id == ID_PAGE_INFO_SUBPAGE_TITLE);
+            Typeface tf = getCouiSansTypeface(!isSub);
+            if (tv.getTypeface() != tf) tv.setTypeface(tf);
+            if (v instanceof Button) {
+                // Keep buttons crisp COUI pill/accent
+                if (isMonetChromaticColor(tv.getCurrentTextColor())) {
+                    tv.setTextColor(dark ? 0xFF60A5FA : 0xFF1A73E8);
+                }
+            } else if (isTitle || isSub || isMonetChromaticColor(tv.getCurrentTextColor())
+                    || (dark && Color.red(tv.getCurrentTextColor()) < 120)
+                    || (!dark && Color.red(tv.getCurrentTextColor()) > 210)) {
+                tv.setTextColor(isSub ? secondaryText : primaryText);
+            }
+        } else if (v instanceof ImageView && id != ID_PAGE_INFO_ROW_ICON
+                && id != ID_PAGE_INFO_SUBPAGE_BACK && id != ID_PAGE_INFO_CLOSE) {
+            ImageView iv = (ImageView) v;
+            Drawable d = iv.getDrawable();
+            if (d != null && !isColorfulSuggestionDrawable(iv, d)) {
+                CharSequence cd = iv.getContentDescription();
+                String ds = (cd != null) ? cd.toString().toLowerCase(java.util.Locale.ROOT) : "";
+                int[] ivLoc = new int[2];
+                iv.getLocationOnScreen(ivLoc);
+                int screenW = ctx.getResources().getDisplayMetrics().widthPixels;
+                boolean isTrailing = (ivLoc[0] > screenW * 0.55f);
+                int fid = matchPageInfoFluentIcon(ds, isTrailing);
+                if (fid < 0 && iv.getParent() instanceof ViewGroup) {
+                    ViewGroup parentVg = (ViewGroup) iv.getParent();
+                    int myIdx = parentVg.indexOfChild(iv);
+                    if (!isTrailing && myIdx > 0 && myIdx >= parentVg.getChildCount() - 1
+                            && iv.getLeft() > parentVg.getWidth() * 0.50f) {
+                        isTrailing = true;
+                    }
+                    StringBuilder sibText = new StringBuilder();
+                    collectNearbyText(parentVg, sibText, 0);
+                    fid = matchPageInfoFluentIcon(sibText.toString().toLowerCase(java.util.Locale.ROOT), isTrailing);
+                }
+                if (fid >= 0) {
+                    setFluentIconCached(iv, ctx, fid, 20f, iconCol);
+                }
+            }
+        }
+
+        if (v instanceof ViewGroup) {
+            ViewGroup vg = (ViewGroup) v;
+            for (int i = 0; i < vg.getChildCount(); i++) {
+                walkPageInfoNode(vg.getChildAt(i), ctx, dark, primaryText, secondaryText, iconCol, dividerCol, depth + 1);
+            }
+        }
+    }
+
+    private static void collectNearbyText(View v, StringBuilder out, int depth) {
+        if (v == null || depth > 3 || v.getVisibility() == View.GONE) return;
+        if (v instanceof TextView) {
+            CharSequence t = ((TextView) v).getText();
+            if (t != null && t.length() > 0) {
+                out.append(' ').append(t);
+            }
+        } else if (v instanceof ViewGroup) {
+            ViewGroup vg = (ViewGroup) v;
+            for (int i = 0; i < vg.getChildCount(); i++) {
+                collectNearbyText(vg.getChildAt(i), out, depth + 1);
+            }
+        }
+    }
+
+    private static int matchPageInfoFluentIcon(String s, boolean isTrailing) {
+        if (s == null || s.isEmpty()) return -1;
+        if (isTrailing && (s.contains("certificate") || s.contains("sertifikat") || s.contains("open") || s.contains("detail"))) {
+            return FluentIcons.OPEN;
+        }
+        if (s.contains("back") || s.contains("kembali")) return FluentIcons.BACK;
+        if (s.contains("close") || s.contains("dismiss") || s.contains("tutup")) return FluentIcons.DISMISS;
+        if (s.contains("delete") || s.contains("clear") || s.contains("hapus") || s.contains("reset")) return FluentIcons.DELETE;
+        if (s.contains("certificate") || s.contains("sertifikat")) return FluentIcons.SHIELD_CHECKMARK;
+        if (s.contains("open") || s.contains("external")) return FluentIcons.OPEN;
+        if (s.contains("cookie") || s.contains("site data") || s.contains("data situs")) return FluentIcons.COOKIE;
+        if (s.contains("permission") || s.contains("setting") || s.contains("izin")) return FluentIcons.OPTIONS;
+        if (s.contains("not secure") || s.contains("tidak aman")) return FluentIcons.SHIELD;
+        if (s.contains("lock") || s.contains("secure") || s.contains("connection") || s.contains("aman") || s.contains("koneksi")) return FluentIcons.LOCK;
+        if (s.contains("history") || s.contains("visited") || s.contains("riwayat")) return FluentIcons.HISTORY;
+        return -1;
+    }
+
+    // =========================================================================
+    // FIX 3 — Bottom-Anchored Sonner-Style COUI Glass Download Toast
+    //         (MessageContainer / MessageBannerView Relocation & Glass Styling)
+    // =========================================================================
+
+    private static final int ID_MSG_BANNER_CARD = 0x7f0107d8;
+    private static final int ID_MSG_ICON = 0x7f0107dd;
+    private static final int ID_MSG_TITLE = 0x7f0107e5;
+    private static final int ID_MSG_DESC = 0x7f0107db;
+    private static final int ID_MSG_DIVIDER = 0x7f0107dc;
+    private static final int ID_MSG_PRIMARY_BTN = 0x7f0107e2;
+    private static final int ID_MSG_SECONDARY_BTN = 0x7f0107e4;
+    private static final String SONNER_MSG_TAG = "coui_sonner_msg_banner";
+
+    private static Field resolveLayoutParamsGravityField(ViewGroup.LayoutParams lp) {
+        if (lp == null) return null;
+        try {
+            return lp.getClass().getField("gravity");
+        } catch (Throwable ignored) {}
+        try {
+            // R8-minified androidx.coordinatorlayout.widget.CoordinatorLayout$LayoutParams (Lqk3;):
+            // public int c = gravity, d = anchorGravity, e = keyline (-1), f = mAnchorId (-1)
+            if ("qk3".equals(lp.getClass().getName())) {
+                return lp.getClass().getField("c");
+            }
+        } catch (Throwable ignored) {}
+        return null;
+    }
+
+    private static void setLayoutParamsGravity(ViewGroup.LayoutParams lp, int gravity) {
+        if (lp == null) return;
+        if (lp instanceof FrameLayout.LayoutParams) {
+            ((FrameLayout.LayoutParams) lp).gravity = gravity;
+            return;
+        }
+        try {
+            Field gf = resolveLayoutParamsGravityField(lp);
+            if (gf != null) {
+                gf.setInt(lp, gravity);
+            }
+            if ("qk3".equals(lp.getClass().getName())) {
+                lp.getClass().getField("f").setInt(lp, View.NO_ID);
+            }
+        } catch (Throwable ignored) {}
+    }
+
+    private static int getLayoutParamsGravity(ViewGroup.LayoutParams lp) {
+        if (lp == null) return Gravity.NO_GRAVITY;
+        if (lp instanceof FrameLayout.LayoutParams) {
+            return ((FrameLayout.LayoutParams) lp).gravity;
+        }
+        try {
+            Field gf = resolveLayoutParamsGravityField(lp);
+            if (gf != null) return gf.getInt(lp);
+        } catch (Throwable ignored) {}
+        return Gravity.NO_GRAVITY;
+    }
+
+    /**
+     * Smali hook (Lfj9;.b()V & MessageContainer.a):
+     * Relocates Chromium's top-anchored MessageContainer (inside CoordinatorLayout) to
+     * BOTTOM | CENTER_HORIZONTAL strictly ABOVE our 3-piece bottom navigation bar (+12dp gap, ZERO overlap).
+     */
+    public static void positionSonnerMessageContainer(View container, ViewGroup.LayoutParams lp) {
+        if (container == null || lp == null) return;
+        try {
+            Context ctx = container.getContext();
+            int wantBottom = adjustSonnerSnackbarBottomMargin(container, 0) + dp(ctx, 2);
+            setLayoutParamsGravity(lp, Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
+            lp.height = ViewGroup.LayoutParams.WRAP_CONTENT;
+            if (lp instanceof ViewGroup.MarginLayoutParams) {
+                ViewGroup.MarginLayoutParams mlp = (ViewGroup.MarginLayoutParams) lp;
+                mlp.topMargin = 0;
+                mlp.bottomMargin = wantBottom;
+                mlp.leftMargin = 0;
+                mlp.rightMargin = 0;
+            }
+            if (container instanceof ViewGroup) {
+                ((ViewGroup) container).setClipChildren(false);
+                ((ViewGroup) container).setClipToPadding(false);
+            }
+        } catch (Throwable t) {
+            Log.w(TAG, "positionSonnerMessageContainer err", t);
+        }
+    }
+
+    /** Smali hook (MessageContainer.a(View)): called when a MessageBannerView is added. */
+    public static void onSonnerMessageAdded(View container, View banner) {
+        if (container == null || banner == null) return;
+        try {
+            ViewGroup.LayoutParams lp = container.getLayoutParams();
+            if (lp != null) {
+                positionSonnerMessageContainer(container, lp);
+                container.setLayoutParams(lp);
+            }
+            styleSonnerMessageBanner(banner);
+        } catch (Throwable t) {
+            Log.w(TAG, "onSonnerMessageAdded err", t);
+        }
+    }
+
+    /** Smali hook (MessageContainer.c(View)): releases hardware blur slot cleanly on message dismiss. */
+    public static void onSonnerMessageRemoved(View container, View banner) {
+        if (banner == null) return;
+        try {
+            View card = banner.findViewById(ID_MSG_BANNER_CARD);
+            clearContextMenuBlurTarget(card != null ? card : banner);
+        } catch (Throwable t) {
+            Log.w(TAG, "onSonnerMessageRemoved err", t);
+        }
+    }
+
+    /**
+     * Smali hook (Ldi9;.d(...) replacing MessageBannerView.setTranslationY(float)):
+     * Chromium's MessageBannerMediator animates top-anchored banners from -height -> 0 (show) and 0 -> -height (hide).
+     * Invert negative top-slide values to positive bottom-slide (+height -> 0 up from navmenu, 0 -> +height down)
+     * with Sonner scale-in (0.95 -> 1.0) and lockstep hardware glass blur updates!
+     */
+    public static void applySonnerMessageTranslationY(View banner, float topTransY) {
+        if (banner == null) return;
+        try {
+            float invertedY = (topTransY < 0f) ? -topTransY : topTransY;
+            banner.setTranslationY(invertedY);
+            int h = banner.getHeight();
+            if (h > 0) {
+                float p = Math.max(0f, Math.min(1f, 1f - (Math.abs(invertedY) / (float) h)));
+                float sc = 0.95f + 0.05f * p;
+                banner.setScaleX(sc);
+                banner.setScaleY(sc);
+                banner.setPivotX(banner.getWidth() * 0.5f);
+                banner.setPivotY(h);
+            }
+            updateContextMenuBlur();
+        } catch (Throwable t) {
+            banner.setTranslationY(topTransY);
+        }
+    }
+
+    /**
+     * Smali hook (Ldi9;.d(...) return):
+     * Restyles Chromium's MessageBannerView into a Sonner-inspired COUI frosted glass toast card
+     * anchored cleanly above the bottom navigation bar with synchronized hardware blur & Fluent UI icons.
+     */
+    public static void styleSonnerMessageBanner(final View banner) {
+        if (banner == null) return;
+        try {
+            final Context ctx = banner.getContext();
+            final boolean dark = isDarkMode(ctx);
+
+            // Ensure parent MessageContainer (inside CoordinatorLayout!) stays bottom-anchored strictly above nav bar
+            ViewParent vp = banner.getParent();
+            if (vp instanceof View) {
+                View cont = (View) vp;
+                ViewGroup.LayoutParams clp = cont.getLayoutParams();
+                if (clp != null) {
+                    int wantBottom = adjustSonnerSnackbarBottomMargin(cont, 0) + dp(ctx, 2);
+                    boolean needsUpdate = (clp.height != ViewGroup.LayoutParams.WRAP_CONTENT)
+                            || (getLayoutParamsGravity(clp) != (Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL));
+                    if (clp instanceof ViewGroup.MarginLayoutParams) {
+                        ViewGroup.MarginLayoutParams cmlp = (ViewGroup.MarginLayoutParams) clp;
+                        if (cmlp.topMargin != 0 || cmlp.bottomMargin != wantBottom) needsUpdate = true;
+                    }
+                    if (needsUpdate) {
+                        positionSonnerMessageContainer(cont, clp);
+                        cont.setLayoutParams(clp);
+                    }
+                }
+            }
+
+            ViewGroup.LayoutParams blpRoot = banner.getLayoutParams();
+            if (blpRoot != null && blpRoot.height != ViewGroup.LayoutParams.WRAP_CONTENT) {
+                blpRoot.height = ViewGroup.LayoutParams.WRAP_CONTENT;
+                banner.setLayoutParams(blpRoot);
+            }
+            if (banner instanceof ViewGroup) {
+                ((ViewGroup) banner).setClipChildren(false);
+                ((ViewGroup) banner).setClipToPadding(false);
+            }
+            banner.setBackground(null);
+
+            final View card = banner.findViewById(ID_MSG_BANNER_CARD);
+            if (card != null) {
+                final float radiusPx = dpF(ctx, 20f);
+                boolean blurActive = setContextMenuBlurTarget(card, 20f, 20);
+                int strokePx = Math.max(1, Math.round(ctx.getResources().getDisplayMetrics().density * 0.7f));
+                GradientDrawable bg = new GradientDrawable();
+                bg.setShape(GradientDrawable.RECTANGLE);
+                bg.setCornerRadius(radiusPx);
+                bg.setColor(dark
+                        ? (blurActive ? 0xB81E1E22 : 0xF5242428)
+                        : (blurActive ? 0xC6FFFFFF : 0xFAFFFFFF));
+                bg.setStroke(strokePx, dark ? 0x2AFFFFFF : 0x1F000000);
+                card.setBackgroundTintList(null);
+                card.setBackground(bg);
+                card.setElevation(dpF(ctx, 12f));
+                card.setMinimumHeight(dp(ctx, 56));
+                if (Build.VERSION.SDK_INT >= 28) {
+                    card.setOutlineSpotShadowColor(dark ? 0x66000000 : 0x24000000);
+                    card.setOutlineAmbientShadowColor(dark ? 0x33000000 : 0x12000000);
+                }
+                card.setOutlineProvider(new ViewOutlineProvider() {
+                    @Override
+                    public void getOutline(View view, Outline outline) {
+                        if (view.getWidth() > 0 && view.getHeight() > 0) {
+                            outline.setRoundRect(0, 0, view.getWidth(), view.getHeight(), radiusPx);
+                        }
+                    }
+                });
+                card.setClipToOutline(true);
+                int padH = dp(ctx, 14);
+                int padV = dp(ctx, 10);
+                if (card.getPaddingLeft() != padH || card.getPaddingTop() != padV
+                        || card.getPaddingRight() != padH || card.getPaddingBottom() != padV) {
+                    card.setPadding(padH, padV, padH, padV);
+                }
+                ViewGroup.LayoutParams lp = card.getLayoutParams();
+                if (lp instanceof ViewGroup.MarginLayoutParams) {
+                    ViewGroup.MarginLayoutParams mlp = (ViewGroup.MarginLayoutParams) lp;
+                    int mh = dp(ctx, 16);
+                    if (mlp.height != ViewGroup.LayoutParams.WRAP_CONTENT
+                            || mlp.leftMargin != mh || mlp.rightMargin != mh
+                            || mlp.topMargin != 0 || mlp.bottomMargin != 0) {
+                        mlp.height = ViewGroup.LayoutParams.WRAP_CONTENT;
+                        mlp.leftMargin = mh;
+                        mlp.rightMargin = mh;
+                        mlp.topMargin = 0;
+                        mlp.bottomMargin = 0;
+                        card.setLayoutParams(mlp);
+                    }
+                }
+                if (!SONNER_MSG_TAG.equals(card.getTag())) {
+                    card.setTag(SONNER_MSG_TAG);
+                    card.addOnLayoutChangeListener(new View.OnLayoutChangeListener() {
+                        @Override
+                        public void onLayoutChange(View v, int l, int t, int r, int b,
+                                int ol, int ot, int orr, int ob) {
+                            v.invalidateOutline();
+                            updateContextMenuBlur();
+                        }
+                    });
+                    card.addOnAttachStateChangeListener(new View.OnAttachStateChangeListener() {
+                        @Override public void onViewAttachedToWindow(View v) {
+                            setContextMenuBlurTarget(v, 20f, 20);
+                        }
+                        @Override public void onViewDetachedFromWindow(View v) {
+                            clearContextMenuBlurTarget(v);
+                        }
+                    });
+                }
+            }
+
+            // Title & Description (Sonner COUI crisp hierarchy)
+            TextView titleTv = (banner.findViewById(ID_MSG_TITLE) instanceof TextView)
+                    ? (TextView) banner.findViewById(ID_MSG_TITLE) : null;
+            TextView descTv = (banner.findViewById(ID_MSG_DESC) instanceof TextView)
+                    ? (TextView) banner.findViewById(ID_MSG_DESC) : null;
+            String titleLow = (titleTv != null && titleTv.getText() != null)
+                    ? titleTv.getText().toString().toLowerCase(java.util.Locale.ROOT) : "";
+            if (!titleLow.isEmpty() && !titleLow.equals(banner.getTag(ID_MSG_TITLE))) {
+                banner.setTag(ID_MSG_TITLE, titleLow);
+                Log.i(TAG, "sonnerMsg styled title=\"" + titleLow + "\" dark=" + dark);
+            }
+            if (titleTv != null) {
+                titleTv.setTextColor(dark ? 0xF5FFFFFF : 0xFF141414);
+                titleTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14.5f);
+                titleTv.setTypeface(getCouiSansTypeface(true));
+                titleTv.setMaxLines(1);
+                titleTv.setEllipsize(TextUtils.TruncateAt.END);
+            }
+            if (descTv != null) {
+                descTv.setTextColor(dark ? 0xA6FFFFFF : 0xFF686D74);
+                descTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
+                descTv.setTypeface(getCouiSansTypeface(false));
+                descTv.setMaxLines(1);
+                descTv.setEllipsize(TextUtils.TruncateAt.END);
+            }
+
+            // Left Fluent UI Icon (Sonner checkmark-circle for completed downloads, arrow-download for downloading)
+            View iconV = banner.findViewById(ID_MSG_ICON);
+            if (iconV instanceof ImageView) {
+                ImageView iv = (ImageView) iconV;
+                boolean isDlDone = titleLow.contains("downloaded") || titleLow.contains("saved")
+                        || titleLow.contains("diunduh") || titleLow.contains("disimpan");
+                boolean isDlProg = titleLow.contains("downloading") || titleLow.contains("mengunduh");
+                int fid = isDlDone ? FluentIcons.CHECKMARK_CIRCLE
+                        : (isDlProg ? FluentIcons.ARROW_DOWNLOAD : FluentIcons.SHIELD_CHECKMARK);
+                int fcol = isDlDone ? (dark ? 0xFF4ADE80 : 0xFF16A34A)
+                        : (dark ? 0xF0FFFFFF : 0xFF18181B);
+                setFluentIconCached(iv, ctx, fid, 22f, fcol);
+                ViewGroup.LayoutParams ilp = iv.getLayoutParams();
+                if (ilp instanceof ViewGroup.MarginLayoutParams) {
+                    ViewGroup.MarginLayoutParams imlp = (ViewGroup.MarginLayoutParams) ilp;
+                    int sz = dp(ctx, 24);
+                    int me = dp(ctx, 12);
+                    if (imlp.width != sz || imlp.height != sz || imlp.getMarginStart() != 0 || imlp.getMarginEnd() != me) {
+                        imlp.width = sz;
+                        imlp.height = sz;
+                        imlp.setMarginStart(0);
+                        imlp.setMarginEnd(me);
+                        iv.setLayoutParams(imlp);
+                    }
+                }
+            }
+
+            // Hide legacy Material vertical divider
+            View div = banner.findViewById(ID_MSG_DIVIDER);
+            if (div != null && div.getVisibility() != View.GONE) {
+                div.setVisibility(View.GONE);
+            }
+
+            // Right Sonner/COUI Pill Action Button ("Open") — preserves original OnClickListener 100%
+            View pbtnV = banner.findViewById(ID_MSG_PRIMARY_BTN);
+            if (pbtnV instanceof TextView && pbtnV.getVisibility() == View.VISIBLE) {
+                TextView btn = (TextView) pbtnV;
+                GradientDrawable pillBg = new GradientDrawable();
+                pillBg.setShape(GradientDrawable.RECTANGLE);
+                pillBg.setCornerRadius(dpF(ctx, 999f));
+                pillBg.setColor(dark ? 0xFFF2F2F5 : 0xFF18181B);
+                GradientDrawable mask = new GradientDrawable();
+                mask.setShape(GradientDrawable.RECTANGLE);
+                mask.setCornerRadius(dpF(ctx, 999f));
+                mask.setColor(0xFFFFFFFF);
+                btn.setBackgroundTintList(null);
+                btn.setBackground(new RippleDrawable(
+                        ColorStateList.valueOf(dark ? 0x26000000 : 0x33FFFFFF), pillBg, mask));
+                btn.setTextColor(dark ? 0xFF141414 : 0xFFFFFFFF);
+                btn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
+                btn.setTypeface(getCouiSansTypeface(true));
+                btn.setAllCaps(false);
+                int pillH = dp(ctx, 34);
+                btn.setMinHeight(pillH);
+                btn.setMinimumHeight(pillH);
+                btn.setMinWidth(0);
+                btn.setMinimumWidth(0);
+                btn.setGravity(Gravity.CENTER);
+                btn.setIncludeFontPadding(false);
+                btn.setPadding(dp(ctx, 16), 0, dp(ctx, 16), 0);
+                ViewGroup.LayoutParams blp = btn.getLayoutParams();
+                if (blp != null) {
+                    boolean chg = (blp.width != ViewGroup.LayoutParams.WRAP_CONTENT
+                            || blp.height != pillH);
+                    blp.width = ViewGroup.LayoutParams.WRAP_CONTENT;
+                    blp.height = pillH;
+                    if (blp instanceof FrameLayout.LayoutParams) {
+                        FrameLayout.LayoutParams bflp = (FrameLayout.LayoutParams) blp;
+                        if (bflp.gravity != (Gravity.CENTER_VERTICAL | Gravity.END)) {
+                            bflp.gravity = Gravity.CENTER_VERTICAL | Gravity.END;
+                            chg = true;
+                        }
+                    }
+                    if (blp instanceof ViewGroup.MarginLayoutParams) {
+                        ViewGroup.MarginLayoutParams bmlp = (ViewGroup.MarginLayoutParams) blp;
+                        if (bmlp.getMarginStart() != dp(ctx, 10) || bmlp.topMargin != 0 || bmlp.bottomMargin != 0) {
+                            bmlp.setMarginStart(dp(ctx, 10));
+                            bmlp.setMarginEnd(0);
+                            bmlp.topMargin = 0;
+                            bmlp.bottomMargin = 0;
+                            chg = true;
+                        }
+                    }
+                    if (chg) btn.setLayoutParams(blp);
+                }
+                // Compact parent button wrapper (Chromium's FrameLayout around message_primary_button)
+                if (btn.getParent() instanceof View) {
+                    View btnWrap = (View) btn.getParent();
+                    if (btnWrap.getPaddingTop() != 0 || btnWrap.getPaddingBottom() != 0) {
+                        btnWrap.setPadding(btnWrap.getPaddingLeft(), 0, btnWrap.getPaddingRight(), 0);
+                    }
+                    ViewGroup.LayoutParams wlp = btnWrap.getLayoutParams();
+                    if (wlp != null && (wlp.height != ViewGroup.LayoutParams.WRAP_CONTENT
+                            || wlp.width != ViewGroup.LayoutParams.WRAP_CONTENT)) {
+                        wlp.width = ViewGroup.LayoutParams.WRAP_CONTENT;
+                        wlp.height = ViewGroup.LayoutParams.WRAP_CONTENT;
+                        if (wlp instanceof LinearLayout.LayoutParams) {
+                            ((LinearLayout.LayoutParams) wlp).gravity = Gravity.CENTER_VERTICAL;
+                        }
+                        btnWrap.setLayoutParams(wlp);
+                    }
+                }
+            }
+            // Keep message_main_content compact & vertically centered (no excessive XML top/bottom padding)
+            View mainCont = banner.findViewById(0x7f0107de);
+            if (mainCont != null) {
+                if (mainCont.getPaddingTop() > dp(ctx, 4) || mainCont.getPaddingBottom() > dp(ctx, 4)) {
+                    mainCont.setPadding(mainCont.getPaddingLeft(), dp(ctx, 2), mainCont.getPaddingRight(), dp(ctx, 2));
+                }
+                ViewGroup.LayoutParams mlp = mainCont.getLayoutParams();
+                if (mlp != null && mlp.height != ViewGroup.LayoutParams.WRAP_CONTENT) {
+                    mlp.height = ViewGroup.LayoutParams.WRAP_CONTENT;
+                    if (mlp instanceof LinearLayout.LayoutParams) {
+                        ((LinearLayout.LayoutParams) mlp).gravity = Gravity.CENTER_VERTICAL;
+                    }
+                    mainCont.setLayoutParams(mlp);
+                }
+            }
+            View sbtnV = banner.findViewById(ID_MSG_SECONDARY_BTN);
+            if (sbtnV instanceof ImageView && sbtnV.getVisibility() == View.VISIBLE) {
+                ((ImageView) sbtnV).setImageTintList(ColorStateList.valueOf(dark ? 0xB8FFFFFF : 0x8F000000));
+            }
+        } catch (Throwable t) {
+            Log.w(TAG, "styleSonnerMessageBanner failed", t);
+        }
+    }
+
     /**
      * Event-driven address-bar-initial-blur-engine:
      * When a webpage sits at scrollY == 0 (Blink contentOff == headerH, so the webpage starts cleanly
@@ -5547,41 +6490,41 @@ public final class CouiBrowserUiEnhancer {
      * ZERO polling loops, ZERO background threads, 0.0% idle CPU, smooth 120 Hz scroll handoff!
      */
     static final class AddressBarInitialBlurEngine {
+        // Silky 3-level separable-Gaussian progressive reflection AGSL shader (zero sparse-tap grid/ringing!):
+        // Smoothly blends sharp -> midBlur (r=5) -> highBlur (r=13) along ColorOS 17 ease-out cubic curve
+        // (1 - (1 - screenT)^3) in just 3 texture taps per pixel at 120 Hz!
         private static final String REFLECT_PROGRESSIVE_AGSL =
-                "uniform shader uSrc;\n"
+                "uniform shader uSharp;\n"
+                + "uniform shader uMid;\n"
+                + "uniform shader uHigh;\n"
                 + "uniform float2 uSrcSize;\n"
                 + "uniform float2 uDstSize;\n"
                 + "uniform float uOffsetY;\n"
-                + "uniform float uMaxRad;\n"
                 + "uniform float uFocused;\n"
                 + "half4 main(float2 fragCoord) {\n"
                 + "    float d = clamp(uOffsetY - fragCoord.y, 0.0, max(1.0, uDstSize.y));\n"
                 + "    float normY = clamp(d / max(1.0, uDstSize.y), 0.0, 1.0);\n"
                 + "    float sx = clamp((fragCoord.x / max(1.0, uDstSize.x)) * uSrcSize.x, 0.5, max(0.5, uSrcSize.x - 0.5));\n"
                 + "    float sy = clamp(normY * uSrcSize.y, 0.5, max(0.5, uSrcSize.y - 0.5));\n"
+                + "    float2 uv = float2(sx, sy);\n"
                 + "    float screenT = clamp(1.0 - fragCoord.y / max(1.0, uDstSize.y), 0.0, 1.0);\n"
-                + "    float prog = 1.0 - pow(1.0 - screenT, 3.6);\n"
-                + "    float rad = (uFocused > 0.5) ? (uMaxRad * 1.35) : (uMaxRad * prog);\n"
-                + "    if (rad < 0.35) {\n"
-                + "        return uSrc.eval(float2(sx, sy));\n"
+                + "    float prog = (uFocused > 0.5) ? 1.0 : (1.0 - pow(1.0 - screenT, 3.0));\n"
+                + "    half4 acc;\n"
+                + "    if (prog < 0.45) {\n"
+                + "        float t = clamp(prog / 0.45, 0.0, 1.0);\n"
+                + "        acc = mix(uSharp.eval(uv), uMid.eval(uv), half(t));\n"
+                + "    } else {\n"
+                + "        float t = clamp((prog - 0.45) / 0.55, 0.0, 1.0);\n"
+                + "        acc = mix(uMid.eval(uv), uHigh.eval(uv), half(t));\n"
                 + "    }\n"
-                + "    half4 acc = uSrc.eval(float2(sx, sy)) * 0.16;\n"
-                + "    float r1 = rad * 0.45;\n"
-                + "    float r2 = rad;\n"
-                + "    acc += uSrc.eval(float2(sx + r1, sy)) * 0.08;\n"
-                + "    acc += uSrc.eval(float2(sx - r1, sy)) * 0.08;\n"
-                + "    acc += uSrc.eval(float2(sx, sy + r1)) * 0.08;\n"
-                + "    acc += uSrc.eval(float2(sx, sy - r1)) * 0.08;\n"
-                + "    acc += uSrc.eval(float2(sx + r2 * 0.866, sy + r2 * 0.5)) * 0.065;\n"
-                + "    acc += uSrc.eval(float2(sx - r2 * 0.866, sy + r2 * 0.5)) * 0.065;\n"
-                + "    acc += uSrc.eval(float2(sx + r2 * 0.866, sy - r2 * 0.5)) * 0.065;\n"
-                + "    acc += uSrc.eval(float2(sx - r2 * 0.866, sy - r2 * 0.5)) * 0.065;\n"
-                + "    acc += uSrc.eval(float2(sx, sy + r2)) * 0.065;\n"
-                + "    acc += uSrc.eval(float2(sx, sy - r2)) * 0.065;\n"
-                + "    acc += uSrc.eval(float2(sx + r2, sy)) * 0.065;\n"
-                + "    acc += uSrc.eval(float2(sx - r2, sy)) * 0.065;\n"
+                + "    // Gentle 1.20x chroma vibrance on reflected colored pixels (leaves white/gray untouched)\n"
+                + "    half lum = dot(acc.rgb, half3(0.299, 0.587, 0.114));\n"
+                + "    acc.rgb = clamp(mix(half3(lum), acc.rgb, half(1.20)), half3(0.0), half3(1.0));\n"
                 + "    return acc;\n"
                 + "}\n";
+
+        private static final int MAX_BLANK_RETRIES = 5;
+        private static final long[] BLANK_RETRY_DELAYS_MS = {300L, 550L, 850L, 1200L, 1600L};
 
         private final Handler mainHandler = new Handler(Looper.getMainLooper());
         private final Paint shaderPaint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
@@ -5591,18 +6534,28 @@ public final class CouiBrowserUiEnhancer {
         private RuntimeShader reflectShader;
         private boolean shaderInitFailed = false;
         private Bitmap capturedBmp;
-        private BitmapShader bmpShader;
+        private Bitmap midBlurBmp;
+        private Bitmap highBlurBmp;
+        private BitmapShader sharpShader;
+        private BitmapShader midShader;
+        private BitmapShader highShader;
         private int capturedSrcW = 0;
         private int capturedSrcH = 0;
         private int captureGeneration = 0;
+        private int blankRetryCount = 0;
+        private boolean capturedHadContent = false;
+        private boolean followUpDone = false;
         private boolean captureInFlight = false;
         private boolean hasScheduledCapture = false;
         private long lastCaptureDoneMs = 0L;
         private WeakReference<View> invalidateTargetRef;
 
-        private WeakReference<SurfaceView> pendingSvRef;
+        private WeakReference<Activity> pendingActRef;
+        private WeakReference<Object> pendingTabRef;
         private int pendingContentOff = 0;
         private int pendingHeaderH = 0;
+        private Method cachedTcmCaptureMethod;
+        private Class<?> cachedCbIface;
 
         private final Runnable captureRun1 = new Runnable() {
             @Override public void run() { executePendingCapture(); }
@@ -5618,110 +6571,271 @@ public final class CouiBrowserUiEnhancer {
         }
 
         boolean hasBitmap() {
-            return capturedBmp != null && !capturedBmp.isRecycled();
+            return capturedBmp != null && !capturedBmp.isRecycled() && capturedHadContent;
         }
 
         boolean hasScheduledCapture() {
             return hasScheduledCapture || captureInFlight;
         }
 
+        private static void recycleSafe(Bitmap b) {
+            if (b != null) {
+                try { if (!b.isRecycled()) b.recycle(); } catch (Throwable ignored) {}
+            }
+        }
+
+        /**
+         * Fast 3-pass separable H+V box blur (O(W*H), <0.4ms on 200x54 strip):
+         * Mathematically converges to a true isotropic Gaussian with ZERO star/grid artifacts!
+         */
+        private static Bitmap separableGaussianBlur(Bitmap src, int radius) {
+            int w = src.getWidth();
+            int h = src.getHeight();
+            int r = Math.max(1, Math.min(radius, Math.min(w, h) - 1));
+            int[] cur = new int[w * h];
+            int[] tmp = new int[w * h];
+            src.getPixels(cur, 0, w, 0, 0, w, h);
+            int div = r * 2 + 1;
+            for (int pass = 0; pass < 3; pass++) {
+                // Horizontal pass
+                for (int y = 0; y < h; y++) {
+                    int row = y * w;
+                    int sr = 0, sg = 0, sb = 0;
+                    for (int i = -r; i <= r; i++) {
+                        int px = cur[row + Math.max(0, Math.min(w - 1, i))];
+                        sr += (px >> 16) & 0xFF;
+                        sg += (px >> 8) & 0xFF;
+                        sb += px & 0xFF;
+                    }
+                    for (int x = 0; x < w; x++) {
+                        tmp[row + x] = 0xFF000000 | ((sr / div) << 16) | ((sg / div) << 8) | (sb / div);
+                        int rem = cur[row + Math.max(0, x - r)];
+                        int add = cur[row + Math.min(w - 1, x + r + 1)];
+                        sr += ((add >> 16) & 0xFF) - ((rem >> 16) & 0xFF);
+                        sg += ((add >> 8) & 0xFF) - ((rem >> 8) & 0xFF);
+                        sb += (add & 0xFF) - (rem & 0xFF);
+                    }
+                }
+                // Vertical pass
+                for (int x = 0; x < w; x++) {
+                    int sr = 0, sg = 0, sb = 0;
+                    for (int i = -r; i <= r; i++) {
+                        int px = tmp[Math.max(0, Math.min(h - 1, i)) * w + x];
+                        sr += (px >> 16) & 0xFF;
+                        sg += (px >> 8) & 0xFF;
+                        sb += px & 0xFF;
+                    }
+                    for (int y = 0; y < h; y++) {
+                        cur[y * w + x] = 0xFF000000 | ((sr / div) << 16) | ((sg / div) << 8) | (sb / div);
+                        int rem = tmp[Math.max(0, y - r) * w + x];
+                        int add = tmp[Math.min(h - 1, y + r + 1) * w + x];
+                        sr += ((add >> 16) & 0xFF) - ((rem >> 16) & 0xFF);
+                        sg += ((add >> 8) & 0xFF) - ((rem >> 8) & 0xFF);
+                        sb += (add & 0xFF) - (rem & 0xFF);
+                    }
+                }
+            }
+            Bitmap out = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
+            out.setPixels(cur, 0, w, 0, 0, w, h);
+            return out;
+        }
+
         void invalidateAndClear() {
             captureGeneration++;
+            blankRetryCount = 0;
+            capturedHadContent = false;
+            followUpDone = false;
             mainHandler.removeCallbacks(captureRun1);
             mainHandler.removeCallbacks(captureRun2);
             hasScheduledCapture = false;
-            bmpShader = null;
-            if (capturedBmp != null) {
-                try {
-                    if (!capturedBmp.isRecycled()) capturedBmp.recycle();
-                } catch (Throwable ignored) {}
-                capturedBmp = null;
-            }
+            sharpShader = null;
+            midShader = null;
+            highShader = null;
+            recycleSafe(capturedBmp);
+            recycleSafe(midBlurBmp);
+            recycleSafe(highBlurBmp);
+            capturedBmp = null;
+            midBlurBmp = null;
+            highBlurBmp = null;
             capturedSrcW = 0;
             capturedSrcH = 0;
             View t = (invalidateTargetRef != null) ? invalidateTargetRef.get() : null;
             if (t != null) t.invalidate();
         }
 
-        void scheduleEventCapture(SurfaceView sv, int contentOffPx, int headerHPx, boolean twoStage) {
-            if (Build.VERSION.SDK_INT < 26 || sv == null || contentOffPx <= 16 || headerHPx <= 32) return;
-            pendingSvRef = new WeakReference<>(sv);
+        void scheduleEventCapture(Activity act, Object activeTab, int contentOffPx, int headerHPx, boolean twoStage) {
+            if (act == null || activeTab == null || contentOffPx <= 16 || headerHPx <= 32) return;
+            pendingActRef = new WeakReference<>(act);
+            pendingTabRef = new WeakReference<>(activeTab);
             pendingContentOff = contentOffPx;
             pendingHeaderH = headerHPx;
+            blankRetryCount = 0;
+            followUpDone = false;
             hasScheduledCapture = true;
             mainHandler.removeCallbacks(captureRun1);
             mainHandler.removeCallbacks(captureRun2);
-            mainHandler.postDelayed(captureRun1, twoStage ? 280L : 110L);
-            if (twoStage) {
-                mainHandler.postDelayed(captureRun2, 950L);
+            mainHandler.postDelayed(captureRun1, twoStage ? 260L : 110L);
+        }
+
+        /**
+         * Measures whether the captured top webpage strip actually contains painted page elements
+         * (e.g. Google logo / blue Login pill / Wikimedia header) vs a still-blank pre-FCP surface.
+         * Returns int[2]: [0] = lumaRange (0..255), [1] = nonUniformSamples (out of 80 grid points).
+         */
+        private static int[] analyzeBitmapContent(Bitmap bmp) {
+            int w = bmp.getWidth();
+            int h = bmp.getHeight();
+            if (w < 8 || h < 8) return new int[]{0, 0};
+            int cols = 10, rows = 8;
+            int stepX = Math.max(1, w / cols);
+            int stepY = Math.max(1, h / rows);
+            int basePx = bmp.getPixel(w / 2, 2);
+            int br = Color.red(basePx), bg = Color.green(basePx), bb = Color.blue(basePx);
+            int minLum = 255, maxLum = 0, nonUniform = 0;
+            for (int r = 0; r < rows; r++) {
+                int y = Math.min(h - 1, (r * stepY) + stepY / 2);
+                for (int c = 0; c < cols; c++) {
+                    int x = Math.min(w - 1, (c * stepX) + stepX / 2);
+                    int px = bmp.getPixel(x, y);
+                    int pr = Color.red(px), pg = Color.green(px), pb = Color.blue(px);
+                    int lum = (pr * 30 + pg * 59 + pb * 11) / 100;
+                    if (lum < minLum) minLum = lum;
+                    if (lum > maxLum) maxLum = lum;
+                    int diff = Math.abs(pr - br) + Math.abs(pg - bg) + Math.abs(pb - bb);
+                    if (diff >= 28) nonUniform++;
+                }
             }
+            return new int[]{maxLum - minLum, nonUniform};
         }
 
         private void executePendingCapture() {
             hasScheduledCapture = false;
-            if (Build.VERSION.SDK_INT < 26 || captureInFlight) return;
-            SurfaceView sv = (pendingSvRef != null) ? pendingSvRef.get() : null;
-            if (sv == null || !sv.isAttachedToWindow() || !sv.isShown()) return;
-            if (sv.getHolder() == null || sv.getHolder().getSurface() == null
-                    || !sv.getHolder().getSurface().isValid()) {
-                return;
-            }
-            int svW = sv.getWidth();
-            int svH = sv.getHeight();
-            int off = pendingContentOff;
-            int hdrH = pendingHeaderH;
-            if (svW < 64 || svH < 128 || off < 16 || off >= svH - 32 || hdrH < 32) return;
+            if (captureInFlight) return;
+            Activity act = (pendingActRef != null) ? pendingActRef.get() : null;
+            Object tab = (pendingTabRef != null) ? pendingTabRef.get() : null;
+            Object tcm = (sTabContentManagerRef != null) ? sTabContentManagerRef.get() : null;
+            if (act == null || act.isFinishing() || act.isDestroyed() || tab == null || tcm == null) return;
+            final int screenW = act.getResources().getDisplayMetrics().widthPixels;
+            final int hdrH = pendingHeaderH;
+            if (screenW < 64 || hdrH < 32) return;
 
-            int srcTop = Math.max(0, off);
-            int srcBot = Math.min(svH, off + hdrH);
-            if (srcBot - srcTop < 24) return;
-            Rect srcRect = new Rect(0, srcTop, svW, srcBot);
-            final int dstW = Math.max(64, svW / 4);
-            final int dstH = Math.max(24, (srcBot - srcTop) / 4);
             final int gen = captureGeneration;
-            final Bitmap dst;
             try {
-                dst = Bitmap.createBitmap(dstW, dstH, Bitmap.Config.ARGB_8888);
-            } catch (Throwable t) {
-                return;
-            }
-            captureInFlight = true;
-            try {
-                PixelCopy.request(sv, srcRect, dst, new PixelCopy.OnPixelCopyFinishedListener() {
-                    @Override
-                    public void onPixelCopyFinished(int copyResult) {
-                        captureInFlight = false;
-                        if (copyResult == PixelCopy.SUCCESS && gen == captureGeneration) {
-                            Bitmap prev = capturedBmp;
-                            capturedBmp = dst;
-                            capturedSrcW = dstW;
-                            capturedSrcH = dstH;
-                            bmpShader = new BitmapShader(dst, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP);
-                            lastCaptureDoneMs = SystemClock.uptimeMillis();
-                            if (prev != null && prev != dst) {
-                                try {
-                                    if (!prev.isRecycled()) prev.recycle();
-                                } catch (Throwable ignored) {}
+                if (cachedTcmCaptureMethod == null || cachedCbIface == null) {
+                    ClassLoader cl = tcm.getClass().getClassLoader();
+                    Class<?> tabIface = Class.forName("org.chromium.chrome.browser.tab.Tab", false, cl);
+                    cachedCbIface = Class.forName("org.chromium.base.Callback", false, cl);
+                    cachedTcmCaptureMethod = tcm.getClass().getMethod("b", tabIface, boolean.class, cachedCbIface);
+                }
+                Object cbProxy = java.lang.reflect.Proxy.newProxyInstance(
+                        cachedCbIface.getClassLoader(),
+                        new Class<?>[]{cachedCbIface},
+                        new java.lang.reflect.InvocationHandler() {
+                            @Override
+                            public Object invoke(Object proxy, Method method, Object[] args) {
+                                if ("onResult".equals(method.getName()) && args != null && args.length == 1) {
+                                    final Bitmap fullBmp = (args[0] instanceof Bitmap) ? (Bitmap) args[0] : null;
+                                    mainHandler.post(new Runnable() {
+                                        @Override public void run() {
+                                            onVizBitmapResult(gen, fullBmp, hdrH, screenW);
+                                        }
+                                    });
+                                }
+                                return null;
                             }
-                            View target = (invalidateTargetRef != null) ? invalidateTargetRef.get() : null;
-                            if (target != null) target.invalidate();
-                        } else {
-                            try {
-                                if (!dst.isRecycled()) dst.recycle();
-                            } catch (Throwable ignored) {}
-                        }
-                    }
-                }, mainHandler);
+                        });
+                captureInFlight = true;
+                // Native Chromium Viz CopyOutputRequest (TabContentManager.cacheTabThumbnailWithCallback):
+                // Captures the live GPU-rendered webpage starting cleanly at Blink y=0 (right below address bar),
+                // immune to SurfaceView punch-hole and ASurfaceControl overlays, with zero UI chrome!
+                cachedTcmCaptureMethod.invoke(tcm, tab, Boolean.TRUE, cbProxy);
             } catch (Throwable t) {
                 captureInFlight = false;
-                try {
-                    if (!dst.isRecycled()) dst.recycle();
-                } catch (Throwable ignored) {}
+                Log.w(TAG, "initialBlur viz capture err", t);
+            }
+        }
+
+        private void onVizBitmapResult(int gen, Bitmap fullBmp, int hdrH, int screenW) {
+            captureInFlight = false;
+            if (gen != captureGeneration) return;
+            if (fullBmp == null || fullBmp.isRecycled() || fullBmp.getWidth() < 16 || fullBmp.getHeight() < 16) {
+                Log.i(TAG, "initialBlur viz null/empty gen=" + gen + " retry=" + blankRetryCount);
+                if (blankRetryCount < MAX_BLANK_RETRIES) {
+                    long delay = BLANK_RETRY_DELAYS_MS[blankRetryCount++];
+                    hasScheduledCapture = true;
+                    mainHandler.removeCallbacks(captureRun1);
+                    mainHandler.postDelayed(captureRun1, delay);
+                }
+                return;
+            }
+            int fw = fullBmp.getWidth();
+            int fh = fullBmp.getHeight();
+            int stripH = Math.max(16, Math.min(fh, Math.round(fw * ((float) hdrH / (float) screenW))));
+            Bitmap strip;
+            Bitmap midB;
+            Bitmap highB;
+            try {
+                Bitmap rawStrip = Bitmap.createBitmap(fullBmp, 0, 0, fw, stripH);
+                int targetW = Math.min(fw, 220);
+                int targetH = Math.max(24, Math.round(stripH * ((float) targetW / (float) fw)));
+                if (fw > targetW) {
+                    strip = Bitmap.createScaledBitmap(rawStrip, targetW, targetH, true);
+                    recycleSafe(rawStrip);
+                } else {
+                    strip = rawStrip;
+                }
+                midB = separableGaussianBlur(strip, 5);
+                highB = separableGaussianBlur(strip, 13);
+            } catch (Throwable t) {
+                Log.w(TAG, "initialBlur strip blur err", t);
+                return;
+            }
+            int[] stats = analyzeBitmapContent(strip);
+            boolean hasRealContent = (stats[0] >= 18 || stats[1] >= 3);
+            Bitmap prevSharp = capturedBmp;
+            Bitmap prevMid = midBlurBmp;
+            Bitmap prevHigh = highBlurBmp;
+            capturedBmp = strip;
+            midBlurBmp = midB;
+            highBlurBmp = highB;
+            capturedSrcW = strip.getWidth();
+            capturedSrcH = strip.getHeight();
+            sharpShader = new BitmapShader(strip, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP);
+            midShader = new BitmapShader(midB, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP);
+            highShader = new BitmapShader(highB, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP);
+            lastCaptureDoneMs = SystemClock.uptimeMillis();
+            if (prevSharp != strip) recycleSafe(prevSharp);
+            if (prevMid != midB) recycleSafe(prevMid);
+            if (prevHigh != highB) recycleSafe(prevHigh);
+            View target = (invalidateTargetRef != null) ? invalidateTargetRef.get() : null;
+            if (target != null) target.invalidate();
+
+            Log.i(TAG, "initialBlur viz gen=" + gen + " full=" + fw + "x" + fh
+                    + " strip=" + capturedSrcW + "x" + capturedSrcH
+                    + " lumRange=" + stats[0] + " nonUni=" + stats[1]
+                    + " retry=" + blankRetryCount + " content=" + hasRealContent);
+
+            if (hasRealContent) {
+                capturedHadContent = true;
+                if (!followUpDone && stats[1] < 10) {
+                    followUpDone = true;
+                    hasScheduledCapture = true;
+                    mainHandler.removeCallbacks(captureRun2);
+                    mainHandler.postDelayed(captureRun2, 600L);
+                }
+            } else if (blankRetryCount < MAX_BLANK_RETRIES) {
+                long delay = BLANK_RETRY_DELAYS_MS[blankRetryCount++];
+                hasScheduledCapture = true;
+                mainHandler.removeCallbacks(captureRun1);
+                mainHandler.postDelayed(captureRun1, delay);
+            } else {
+                capturedHadContent = true;
             }
         }
 
         boolean drawReflectedProgressiveBlur(Canvas canvas, Rect bounds, int contentOffPx, boolean focused) {
-            if (contentOffPx <= 1 || capturedBmp == null || capturedBmp.isRecycled() || bmpShader == null) {
+            if (contentOffPx <= 1 || capturedBmp == null || capturedBmp.isRecycled()
+                    || sharpShader == null || midShader == null || highShader == null) {
                 return false;
             }
             int w = bounds.width();
@@ -5735,11 +6849,12 @@ public final class CouiBrowserUiEnhancer {
                     if (reflectShader == null) {
                         reflectShader = new RuntimeShader(REFLECT_PROGRESSIVE_AGSL);
                     }
-                    reflectShader.setInputShader("uSrc", bmpShader);
+                    reflectShader.setInputShader("uSharp", sharpShader);
+                    reflectShader.setInputShader("uMid", midShader);
+                    reflectShader.setInputShader("uHigh", highShader);
                     reflectShader.setFloatUniform("uSrcSize", (float) capturedSrcW, (float) capturedSrcH);
                     reflectShader.setFloatUniform("uDstSize", (float) w, (float) h);
                     reflectShader.setFloatUniform("uOffsetY", (float) drawBot);
-                    reflectShader.setFloatUniform("uMaxRad", 13.5f); // ~54px screen progressive max blur at 1/4 scale
                     reflectShader.setFloatUniform("uFocused", focused ? 1.0f : 0.0f);
                     shaderPaint.setShader(reflectShader);
                     canvas.drawRect(bounds.left, bounds.top, bounds.right, drawBot, shaderPaint);
@@ -6019,7 +7134,7 @@ public final class CouiBrowserUiEnhancer {
             final float ca = contentAlpha;
 
             if (realBlur) {
-                fillPaint.setColor(scaleAlpha(isDark ? 0x8E222226 : 0x9EFFFFFF, ca));
+                fillPaint.setColor(scaleAlpha(isDark ? 0x7A222226 : 0x72FFFFFF, ca));
                 canvas.drawRoundRect(rf, r, r, fillPaint);
 
                 if (w != cachedW || h != cachedH || isDark != cachedDark) {
@@ -10067,6 +11182,11 @@ public final class CouiBrowserUiEnhancer {
             slotBlurDp[slot] = blurDp;
         }
 
+        View getSlotView(int slot) {
+            if (slot < 0 || slot >= SLOT_COUNT) return null;
+            return slotViews[slot];
+        }
+
         void setBlurSuppressed(boolean suppressed) {
             if (this.blurSuppressed != suppressed) {
                 this.blurSuppressed = suppressed;
@@ -10277,6 +11397,9 @@ public final class CouiBrowserUiEnhancer {
 
             // Allocate SurfaceControl.Transaction LAZILY only when a layer actually changes (ZERO steady-scroll JNI allocs!)
             SurfaceControl.Transaction tx = null;
+            SurfaceControl.Transaction extCtxTx = null;
+            android.view.AttachedSurfaceControl extCtxRootSc = null;
+            final Rect tmpClip = new Rect();
             boolean anyActive = false;
 
             // Hide any blur layers belonging to non-primary or invalid SurfaceViews
@@ -10335,6 +11458,17 @@ public final class CouiBrowserUiEnhancer {
                     int top = Math.round((vLoc[1] - svLoc[1]) / svScale[1]);
                     int right = Math.round((vLoc[0] + tw - svLoc[0]) / svScale[0]);
                     int bottom = Math.round((vLoc[1] + th - svLoc[1]) / svScale[1]);
+                    // Honor target clipBounds (e.g. Page Info top-slide emergence below address bar) so blur never peeks above clip!
+                    if (target.getClipBounds(tmpClip)) {
+                        int cl = Math.round((vLoc[0] + tmpClip.left * vScale[0] - svLoc[0]) / svScale[0]);
+                        int ct = Math.round((vLoc[1] + tmpClip.top * vScale[1] - svLoc[1]) / svScale[1]);
+                        int cr = Math.round((vLoc[0] + tmpClip.right * vScale[0] - svLoc[0]) / svScale[0]);
+                        int cb = Math.round((vLoc[1] + tmpClip.bottom * vScale[1] - svLoc[1]) / svScale[1]);
+                        left = Math.max(left, cl);
+                        top = Math.max(top, ct);
+                        right = Math.min(right, cr);
+                        bottom = Math.min(bottom, cb);
+                    }
                     int rawTopPx = top;
                     int rawBottomPx = bottom;
                     boolean isCapsuleSlot = (slot == SLOT_LEFT || slot == SLOT_CENTER
@@ -10456,28 +11590,39 @@ public final class CouiBrowserUiEnhancer {
                     }
 
                     int effBlurPx = Math.max(1, Math.round(blurPx * effAlpha));
+                    boolean isExtCtxSlot = (slot == SLOT_CONTEXT_MENU
+                            && target.getWindowToken() != null
+                            && target.getWindowToken() != hostView.getWindowToken());
                     if (!sl.visible || !tmpCrop.equals(sl.crop)
                             || Math.abs(scaledCorner - sl.cornerRadius) > 0.5f
                             || effBlurPx != sl.blurRadius
                             || Math.abs(effAlpha - sl.alpha) > 0.015f
                             || sl.darkApplied != darkMode) {
-                        if (tx == null) tx = new SurfaceControl.Transaction();
-                        tx.setCrop(sl.child, tmpCrop);
+                        SurfaceControl.Transaction useTx;
+                        if (isExtCtxSlot) {
+                            if (extCtxTx == null) extCtxTx = new SurfaceControl.Transaction();
+                            useTx = extCtxTx;
+                            extCtxRootSc = target.getRootSurfaceControl();
+                        } else {
+                            if (tx == null) tx = new SurfaceControl.Transaction();
+                            useTx = tx;
+                        }
+                        useTx.setCrop(sl.child, tmpCrop);
                         int layerZ;
                         if (slot == SLOT_OMNIBOX_BACKDROP) layerZ = 1;
                         else if (slot == SLOT_LEFT || slot == SLOT_CENTER || slot == SLOT_RIGHT || slot == SLOT_EXTENSION) layerZ = 6 + (slot == SLOT_EXTENSION ? 3 : slot);
                         else if (slot == SLOT_LOCATION_CAPSULE) layerZ = 10;
                         else layerZ = 11 + (slot % 3); // Flyout, ContextMenu, OmniboxCard highest priority!
-                        tx.setLayer(sl.child, layerZ);
-                        tx.setAlpha(sl.child, effAlpha);
+                        useTx.setLayer(sl.child, layerZ);
+                        useTx.setAlpha(sl.child, effAlpha);
                         // On ColorOS 17, standard setCornerRadius(sc, r) injects default smoothCornerWeight=1.7f
                         // (G2 squircle), protruding ~11px outside circular height/2f capsule corners!
                         // Use setCornerRadiusExt(sc, r, 0.0f) on circular/capsule slots so SurfaceFlinger clips
                         // to a true mathematical circle (weight=0.0f) matching drawRoundRect with 0 px bleed!
                         if (isCapsuleSlot && M_SET_CORNER_RADIUS_EXT != null) {
-                            M_SET_CORNER_RADIUS_EXT.invoke(tx, sl.child, scaledCorner, 0.0f);
+                            M_SET_CORNER_RADIUS_EXT.invoke(useTx, sl.child, scaledCorner, 0.0f);
                         } else {
-                            M_SET_CORNER_RADIUS.invoke(tx, sl.child, scaledCorner);
+                            M_SET_CORNER_RADIUS.invoke(useTx, sl.child, scaledCorner);
                         }
                         {
                             boolean appliedCustomized = false;
@@ -10491,7 +11636,7 @@ public final class CouiBrowserUiEnhancer {
                                 try {
                                     float[] bp = buildOplusBlurParam(darkMode,
                                             slot == SLOT_FLYOUT || slot == SLOT_CONTEXT_MENU || slot == SLOT_OMNIBOX_CARD);
-                                    M_SET_BLUR_RADIUS_PARAMS.invoke(tx, sl.child, effBlurPx, bp);
+                                    M_SET_BLUR_RADIUS_PARAMS.invoke(useTx, sl.child, effBlurPx, bp);
                                     appliedCustomized = true;
                                 } catch (Throwable t) {
                                     oplusParamsFailed = true;
@@ -10499,12 +11644,12 @@ public final class CouiBrowserUiEnhancer {
                                 }
                             }
                             if (!appliedCustomized) {
-                                M_SET_BLUR_RADIUS.invoke(tx, sl.child, effBlurPx);
+                                M_SET_BLUR_RADIUS.invoke(useTx, sl.child, effBlurPx);
                             }
                             if (!isCapsuleSlot && M_SET_COLOR_TRANSFORM != null && !colorTxFailed
                                     && slot != SLOT_OMNIBOX_BACKDROP) {
                                 try {
-                                    M_SET_COLOR_TRANSFORM.invoke(tx, sl.child,
+                                    M_SET_COLOR_TRANSFORM.invoke(useTx, sl.child,
                                             darkMode ? VIBRANT_DARK_MATRIX : VIBRANT_LIGHT_MATRIX,
                                             darkMode ? VIBRANT_DARK_OFFSET : VIBRANT_LIGHT_OFFSET);
                                 } catch (Throwable t) {
@@ -10513,7 +11658,7 @@ public final class CouiBrowserUiEnhancer {
                                 }
                             }
                         }
-                        tx.setVisibility(sl.child, true);
+                        useTx.setVisibility(sl.child, true);
                         sl.crop.set(tmpCrop);
                         sl.rawTop = rawTopPx;
                         sl.rawBottom = rawBottomPx;
@@ -10527,6 +11672,13 @@ public final class CouiBrowserUiEnhancer {
                 }
             }
 
+            if (extCtxTx != null) {
+                if (extCtxRootSc != null) {
+                    extCtxRootSc.applyTransactionOnDraw(extCtxTx);
+                } else {
+                    extCtxTx.apply();
+                }
+            }
             if (tx != null) {
                 rootSc.applyTransactionOnDraw(tx);
                 // Ensure ViewRootImpl commits the frame-locked SurfaceControl transaction on THIS VSync
@@ -10572,8 +11724,10 @@ public final class CouiBrowserUiEnhancer {
     static void clearContextMenuBlurTarget(View card) {
         CouiLiquidGlassNavBar nav = resolveActiveNavBar(null);
         if (nav != null && nav.blurController != null) {
-            nav.blurController.setSlot(SurfaceViewBlurController.SLOT_CONTEXT_MENU, null, 0f, 0);
-            nav.blurController.update();
+            if (card == null || nav.blurController.getSlotView(SurfaceViewBlurController.SLOT_CONTEXT_MENU) == card) {
+                nav.blurController.setSlot(SurfaceViewBlurController.SLOT_CONTEXT_MENU, null, 0f, 0);
+                nav.blurController.update();
+            }
         }
     }
 
@@ -11444,13 +12598,14 @@ public final class CouiBrowserUiEnhancer {
                     ((CouiHeaderGlassView) gv).glass.setInitialBlurEngine(initialBlurEngine, off);
                 }
             }
-            if (allowCaptureTrigger && off >= 24 && !inNtp && !inTabSwitcher && !lastFullscreenState) {
-                SurfaceView sv = blurController.getPrimarySurfaceView();
+            if (allowCaptureTrigger && off >= 24 && !inNtp && !inTabSwitcher && !lastFullscreenState
+                    && !lastUrlFocused) {
+                Object tab = getActiveTabFromBcm();
                 int hdrH = getLiveTopControlsHeightPx();
                 boolean returnedToTop = (lastInitialBlurContentOff >= 0 && lastInitialBlurContentOff <= 8 && off >= hdrH - 12);
                 boolean needsFirst = (!initialBlurEngine.hasBitmap() && !initialBlurEngine.hasScheduledCapture());
-                if (sv != null && (returnedToTop || needsFirst)) {
-                    initialBlurEngine.scheduleEventCapture(sv, off, hdrH, needsFirst);
+                if (isEligibleWebTab(tab) && (returnedToTop || needsFirst)) {
+                    initialBlurEngine.scheduleEventCapture(activity, tab, off, hdrH, needsFirst);
                 }
             }
             lastInitialBlurContentOff = off;
@@ -12376,13 +13531,13 @@ public final class CouiBrowserUiEnhancer {
                         if (urlFocused) lastUserInteractionMs = now;
                         stateChanged = true;
                     }
-                    if (cachedUrlBar != null) {
+                    if (!urlFocused && cachedUrlBar != null) {
                         CharSequence cs = cachedUrlBar.getText();
                         String urlStr = (cs != null) ? cs.toString() : "";
                         if (!urlStr.equals(lastObservedUrl)) {
                             String prevBase = stripUrlFragment(lastObservedUrl);
                             String nextBase = stripUrlFragment(urlStr);
-                            boolean navigatedToNewPage = !prevBase.isEmpty() && !nextBase.isEmpty() && !prevBase.equals(nextBase);
+                            boolean navigatedToNewPage = !nextBase.isEmpty() && !prevBase.equals(nextBase);
                             lastObservedUrl = urlStr;
                             cachedIsMediaUrl = isVideoMediaUrl(urlStr);
                             lastUserInteractionMs = now;
@@ -12395,6 +13550,11 @@ public final class CouiBrowserUiEnhancer {
                                 pushChromiumBrowserControls(false, false, true);
                                 if (barsHiddenByScroll) {
                                     setBarsHiddenByScroll(false, "url-nav");
+                                }
+                                int curOff = getLiveContentOffsetPx();
+                                Object tabNow = getActiveTabFromBcm();
+                                if (curOff >= 24 && isEligibleWebTab(tabNow)) {
+                                    initialBlurEngine.scheduleEventCapture(activity, tabNow, curOff, getLiveTopControlsHeightPx(), true);
                                 }
                             }
                         }

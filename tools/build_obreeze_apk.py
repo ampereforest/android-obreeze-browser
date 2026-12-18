@@ -226,7 +226,7 @@ def patch_android_manifest(axml_bytes):
                         val_type = raw[aoff + 15]
                         val_data = struct.unpack_from("<I", raw, aoff + 16)[0]
                         assert val_type == 0x10, f"Expected TYPE_INT_DEC (0x10), got 0x{val_type:02x}"
-                        new_ver = val_data + 3
+                        new_ver = val_data + 4
                         struct.pack_into("<I", raw, aoff + 16, new_ver)
                         ver_bumped = True
                         print(f"  [AXML] Bumped android:versionCode {val_data} -> {new_ver}")
@@ -1467,6 +1467,92 @@ def apply_all_159_smali_hooks(smali_root: Path):
         )
     apply("dex2/bdi.smali", patch_bdi, "AppLaunchDrawBlocker")
 
+    # 45. h1b.a -> COUI inverted top-slide floating flyout for Page Info (OplusScreenRecorder motion parity + Fluent icons)
+    def patch_h1b(t):
+        return _regex_sub_once(
+            t,
+            _ins_pat(
+                ":cond_4e",
+                "new-instance v1, Lg1b;",
+            ),
+            ":cond_4e\n"
+            "    iget-object v1, p0, Lh1b;->c:Le1b;\n\n"
+            "    iget-object v2, p0, Lh1b;->b:Lorg/chromium/components/browser_ui/widget/FadingEdgeScrollView;\n\n"
+            "    invoke-static {v1, v2, p1, v0}, Lorg/chromium/chrome/browser/coui/CouiBrowserUiEnhancer;->enhancePageInfoAnimator(Landroid/app/Dialog;Landroid/view/View;ZLandroid/animation/Animator;)Landroid/animation/Animator;\n\n"
+            "    move-result-object v0\n\n"
+            "    new-instance v1, Lg1b;",
+            "h1b.a.PageInfo",
+        )
+    apply("dex2/h1b.smali", patch_h1b, "PageInfoDialog.CouiTopSlide")
+
+    # 46. fj9.b -> relocate MessageContainer to bottom strictly above bottom navigation bar
+    def patch_fj9(t):
+        return _regex_sub_once(
+            t,
+            _ins_pat(
+                "iput v1, v0, Landroid/view/ViewGroup$MarginLayoutParams;->topMargin:I",
+                "iget-object p0, p0, Lfj9;->r:Lorg/chromium/components/messages/MessageContainer;",
+                "invoke-virtual {p0, v0}, Lorg/chromium/components/messages/MessageContainer;->setLayoutParams(Landroid/view/ViewGroup$LayoutParams;)V",
+            ),
+            "iput v1, v0, Landroid/view/ViewGroup$MarginLayoutParams;->topMargin:I\n\n"
+            "    iget-object p0, p0, Lfj9;->r:Lorg/chromium/components/messages/MessageContainer;\n\n"
+            "    invoke-static {p0, v0}, Lorg/chromium/chrome/browser/coui/CouiBrowserUiEnhancer;->positionSonnerMessageContainer(Landroid/view/View;Landroid/view/ViewGroup$LayoutParams;)V\n\n"
+            "    invoke-virtual {p0, v0}, Lorg/chromium/components/messages/MessageContainer;->setLayoutParams(Landroid/view/ViewGroup$LayoutParams;)V",
+            "fj9.b.BottomAnchor",
+        )
+    apply("dex2/fj9.smali", patch_fj9, "MessageContainerCoordinator.Bottom")
+
+    # 47. MessageContainer.a / c -> attach & release Sonner COUI glass toast blur cleanly
+    def patch_msg_container(t):
+        t = _regex_sub_once(
+            t,
+            _ins_pat(
+                "invoke-super {p0, p1, v2}, Landroid/view/ViewGroup;->addView(Landroid/view/View;I)V",
+                "invoke-virtual {p0}, Lorg/chromium/components/messages/MessageContainer;->b()V",
+            ),
+            "invoke-super {p0, p1, v2}, Landroid/view/ViewGroup;->addView(Landroid/view/View;I)V\n\n"
+            "    invoke-virtual {p0}, Lorg/chromium/components/messages/MessageContainer;->b()V\n\n"
+            "    invoke-static {p0, p1}, Lorg/chromium/chrome/browser/coui/CouiBrowserUiEnhancer;->onSonnerMessageAdded(Landroid/view/View;Landroid/view/View;)V",
+            "MessageContainer.a",
+        )
+        t = _regex_sub_once(
+            t,
+            _ins_pat(
+                "invoke-super {p0, p1}, Landroid/view/ViewGroup;->removeView(Landroid/view/View;)V",
+            ),
+            "invoke-static {p0, p1}, Lorg/chromium/chrome/browser/coui/CouiBrowserUiEnhancer;->onSonnerMessageRemoved(Landroid/view/View;Landroid/view/View;)V\n\n"
+            "    invoke-super {p0, p1}, Landroid/view/ViewGroup;->removeView(Landroid/view/View;)V",
+            "MessageContainer.c",
+        )
+        return t
+    apply("dex2/org/chromium/components/messages/MessageContainer.smali", patch_msg_container, "MessageContainer.SonnerGlass")
+
+    # 48. di9.d -> invert top-slide translationY into bottom slide-up + style Sonner COUI glass banner on every bind
+    def patch_di9(t):
+        t = _regex_sub_once(
+            t,
+            _ins_pat(
+                "invoke-virtual {p2, p0}, Landroid/view/View;->setTranslationY(F)V",
+            ),
+            "invoke-static {p2, p0}, Lorg/chromium/chrome/browser/coui/CouiBrowserUiEnhancer;->applySonnerMessageTranslationY(Landroid/view/View;F)V",
+            "di9.d.setTranslationY",
+        )
+        t = _regex_sub_once(
+            t,
+            _ins_pat(
+                ":goto_335",
+                "return-void",
+                ".end method",
+            ),
+            ":goto_335\n"
+            "    invoke-static {p2}, Lorg/chromium/chrome/browser/coui/CouiBrowserUiEnhancer;->styleSonnerMessageBanner(Landroid/view/View;)V\n\n"
+            "    return-void\n"
+            ".end method",
+            "di9.d.end",
+        )
+        return t
+    apply("dex2/di9.smali", patch_di9, "MessageBannerViewBinder.SonnerGlass")
+
     print(f"  [SMALI] Applied {hooks_applied} hook groups cleanly.")
 
 
@@ -1560,6 +1646,10 @@ DEX2_HOOK_CLASSES = [
     "Lki5;",
     "Lbi5;",
     "Lbdi;",
+    "Lh1b;",
+    "Lfj9;",
+    "Lorg/chromium/components/messages/MessageContainer;",
+    "Ldi9;",
 ]
 
 
