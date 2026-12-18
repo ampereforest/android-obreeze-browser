@@ -3766,27 +3766,29 @@ public final class CouiBrowserUiEnhancer {
         }
     }
 
-    /** Ensures no white-on-white or dark-on-dark UrlEmphasisColorSpan ever renders inside url_bar. */
-    private static void enforceUrlBarSpanContrast(TextView tv, boolean isDark) {
+    /** Ensures no white-on-white or dark-on-dark UrlEmphasisColorSpan ever renders inside url_bar,
+     *  matching ColorOS Settings muted gray inactive vs crisp black/white active typography. */
+    private static void enforceUrlBarSpanContrast(TextView tv, boolean isDark, boolean focused) {
         CharSequence cs = tv.getText();
         if (!(cs instanceof Spannable) || cs.length() == 0) return;
         Spannable sp = (Spannable) cs;
         ForegroundColorSpan[] spans = sp.getSpans(0, sp.length(), ForegroundColorSpan.class);
         if (spans == null || spans.length == 0) return;
-        int primaryCol = isDark ? 0xF2FFFFFF : 0xFF191919;
-        int secondaryCol = isDark ? 0x99FFFFFF : 0xFF757575;
+        int primaryCol = focused
+                ? (isDark ? 0xFFFFFFFF : 0xFF000000)
+                : (isDark ? 0x99FFFFFF : 0x8A000000);
+        int secondaryCol = focused
+                ? (isDark ? 0xCCFFFFFF : 0xCC000000)
+                : (isDark ? 0x66FFFFFF : 0x5C000000);
         for (ForegroundColorSpan s : spans) {
             int col = s.getForegroundColor();
-            float lum = (0.299f * Color.red(col) + 0.587f * Color.green(col) + 0.114f * Color.blue(col)) / 255f;
-            boolean badContrast = (!isDark && lum > 0.52f) || (isDark && lum < 0.45f);
-            if (badContrast) {
+            int alpha = Color.alpha(col);
+            int replacement = (alpha >= 210) ? primaryCol : secondaryCol;
+            if (col != replacement) {
                 int start = sp.getSpanStart(s);
                 int end = sp.getSpanEnd(s);
                 int flags = sp.getSpanFlags(s);
                 if (start >= 0 && end > start) {
-                    // Preserve domain-vs-scheme/path hierarchy: higher-alpha spans are primary host, lower are dimmed
-                    int alpha = Color.alpha(col);
-                    int replacement = (alpha >= 220) ? primaryCol : secondaryCol;
                     sp.removeSpan(s);
                     sp.setSpan(new ForegroundColorSpan(replacement), start, end, flags);
                 }
@@ -4231,17 +4233,18 @@ public final class CouiBrowserUiEnhancer {
                 locBarBg.setAlpha(0f);
             }
 
-            // 2. Inner 40dp ColorOS 17 Settings Liquid Glass Search Pill (ID_LOCATION_BAR) — 1:1 with
-            //    settings-search-example.jpg: 40dp capsule whose top sits 4.3dp below the status bar.
+            // 2. Inner 40dp ColorOS 17 Settings Liquid Glass Search Pill (ID_LOCATION_BAR) — smooth width-match
+            //    animation on focus so capsule aligns 1:1 with the 16dp-inset floating suggestions card [52..1148].
             View locBar = root.findViewById(ID_LOCATION_BAR);
             if (locBar != null) {
-                ViewGroup.LayoutParams rawLp = locBar.getLayoutParams();
+                updateLocationBarFocusWidthAnim(activity, locBar, focused);
                 int targetH = dp(activity, 40);
                 int targetHPad = dp(activity, 12);
                 int targetTop = Math.round(dpF(activity, 5.0f));
+                int targetMarginH = computeAnimatedLocBarMarginPx(activity, locBar);
+                ViewGroup.LayoutParams rawLp = locBar.getLayoutParams();
                 if (rawLp instanceof ViewGroup.MarginLayoutParams) {
                     ViewGroup.MarginLayoutParams mlp = (ViewGroup.MarginLayoutParams) rawLp;
-                    int targetMarginH = dp(activity, 16);
                     boolean lpChanged = false;
                     if (mlp.height != targetH) {
                         mlp.height = targetH;
@@ -4271,6 +4274,7 @@ public final class CouiBrowserUiEnhancer {
                         locBar.setLayoutParams(mlp);
                     }
                 }
+                applyAnimatedLocBarBounds(activity, locBar);
                 int targetStartPad = dp(activity, 10);
                 if (locBar.getPaddingLeft() != targetStartPad || locBar.getPaddingRight() != targetHPad
                         || locBar.getPaddingTop() != 0 || locBar.getPaddingBottom() != 0) {
@@ -4348,12 +4352,12 @@ public final class CouiBrowserUiEnhancer {
                     ImageView iv = (ImageView) statusIconV;
                     Drawable curIc = iv.getDrawable();
                     if (!(curIc instanceof CouiSearchGlassIconDrawable)) {
-                        iv.setImageDrawable(new CouiSearchGlassIconDrawable(activity, isDark));
+                        iv.setImageDrawable(new CouiSearchGlassIconDrawable(activity, isDark, focused));
                         iv.setImageTintList(null);
                         iv.setScaleType(ImageView.ScaleType.CENTER);
                         iv.setVisibility(View.VISIBLE);
                     } else {
-                        ((CouiSearchGlassIconDrawable) curIc).setDarkMode(isDark);
+                        ((CouiSearchGlassIconDrawable) curIc).setAppearance(isDark, focused);
                     }
                     if (iv.getPaddingTop() != 0 || iv.getPaddingBottom() != 0) {
                         iv.setPadding(iv.getPaddingLeft(), 0, iv.getPaddingRight(), 0);
@@ -4528,11 +4532,13 @@ public final class CouiBrowserUiEnhancer {
                 }
                 if (urlBar instanceof TextView) {
                     TextView tv = (TextView) urlBar;
-                    int wantCol = isDark ? 0xF2FFFFFF : 0xFF191919;
-                    int wantHint = isDark ? 0x80FFFFFF : 0xFF7F7F7F;
+                    int wantCol = focused
+                            ? (isDark ? 0xFFFFFFFF : 0xFF000000)
+                            : (isDark ? 0x99FFFFFF : 0x8A000000);
+                    int wantHint = isDark ? 0x78FFFFFF : 0x73000000;
                     if (tv.getCurrentTextColor() != wantCol) tv.setTextColor(wantCol);
                     if (tv.getCurrentHintTextColor() != wantHint) tv.setHintTextColor(wantHint);
-                    enforceUrlBarSpanContrast(tv, isDark);
+                    enforceUrlBarSpanContrast(tv, isDark, focused);
                     // Enforce single-line horizontally scrolling input so long queries NEVER wrap or clip!
                     if (tv.getMaxLines() != 1) {
                         tv.setSingleLine(true);
@@ -4583,6 +4589,111 @@ public final class CouiBrowserUiEnhancer {
         }
     }
     private static boolean sStyleErrLogged = false;
+    private static boolean sLocBarLastFocused = false;
+    private static float sLocBarFocusProg = 0f;
+    private static ValueAnimator sLocBarWidthAnim = null;
+    private static final String LOC_BAR_WIDTH_GUARD_TAG = "coui_loc_width_guard";
+    private static final android.view.animation.Interpolator LOC_WIDTH_INTERP =
+            new android.view.animation.PathInterpolator(0.2f, 0.9f, 0.2f, 1.0f);
+
+    private static int computeAnimatedLocBarMarginPx(Activity activity, View locBar) {
+        float restDp = 10f;
+        float focusDp = 16f; // Exact 1:1 horizontal margin match with floating suggestions card (padH = 16dp)
+        float curDp = restDp + (focusDp - restDp) * sLocBarFocusProg;
+        int wantScreenEdge = Math.round(dpF(activity, curDp));
+        ViewParent p = locBar.getParent();
+        if (p instanceof View) {
+            View pv = (View) p;
+            int padL = pv.getPaddingLeft();
+            return Math.max(0, wantScreenEdge - padL);
+        }
+        return wantScreenEdge;
+    }
+
+    private static void applyAnimatedLocBarBounds(Activity activity, View locBar) {
+        if (locBar == null) return;
+        ViewParent p = locBar.getParent();
+        if (!(p instanceof View)) return;
+        View pv = (View) p;
+        int pw = pv.getWidth();
+        if (pw <= 0) return;
+        int wantEdge = Math.round(dpF(activity, 10f + (16f - 10f) * sLocBarFocusProg));
+        int[] pLoc = new int[2];
+        pv.getLocationOnScreen(pLoc);
+        int screenW = activity.getResources().getDisplayMetrics().widthPixels;
+        int wantLeft = Math.max(0, wantEdge - pLoc[0]);
+        int wantRight = Math.min(pw, (screenW - wantEdge) - pLoc[0]);
+        int wantW = wantRight - wantLeft;
+        if (wantW > dp(activity, 120)) {
+            if (Math.abs(locBar.getTranslationX()) > 0.5f) {
+                locBar.setTranslationX(0f);
+            }
+            if (locBar.getLeft() != wantLeft || locBar.getRight() != wantRight) {
+                int h = locBar.getHeight();
+                if (h > 0) {
+                    // Re-measure & re-layout children (including clear 'X' button on the right) so shrinking
+                    // to the 16dp focused card width NEVER clips the right-aligned 'X' button!
+                    locBar.measure(
+                            View.MeasureSpec.makeMeasureSpec(wantW, View.MeasureSpec.EXACTLY),
+                            View.MeasureSpec.makeMeasureSpec(h, View.MeasureSpec.EXACTLY));
+                    locBar.layout(wantLeft, locBar.getTop(), wantRight, locBar.getTop() + h);
+                } else {
+                    locBar.setLeft(wantLeft);
+                    locBar.setRight(wantRight);
+                }
+                locBar.invalidate();
+            }
+        }
+    }
+
+    private static void updateLocationBarFocusWidthAnim(final Activity activity, final View locBar, final boolean focused) {
+        if (locBar == null) return;
+        if (!LOC_BAR_WIDTH_GUARD_TAG.equals(locBar.getTag(ID_LOCATION_BAR))) {
+            locBar.setTag(ID_LOCATION_BAR, LOC_BAR_WIDTH_GUARD_TAG);
+            locBar.addOnLayoutChangeListener(new View.OnLayoutChangeListener() {
+                @Override
+                public void onLayoutChange(View v, int l, int t, int r, int b, int ol, int ot, int orr, int ob) {
+                    applyAnimatedLocBarBounds(activity, v);
+                    CouiLiquidGlassNavBar nav = resolveActiveNavBar(v);
+                    if (nav != null && nav.blurController != null) {
+                        nav.blurController.update();
+                    }
+                }
+            });
+        }
+        if (focused == sLocBarLastFocused) return;
+        sLocBarLastFocused = focused;
+        final float startP = sLocBarFocusProg;
+        final float endP = focused ? 1f : 0f;
+        if (sLocBarWidthAnim != null && sLocBarWidthAnim.isRunning()) {
+            sLocBarWidthAnim.cancel();
+        }
+        sLocBarWidthAnim = ValueAnimator.ofFloat(startP, endP);
+        sLocBarWidthAnim.setDuration(220L);
+        sLocBarWidthAnim.setInterpolator(LOC_WIDTH_INTERP);
+        sLocBarWidthAnim.addUpdateListener(new ValueAnimator.AnimatorUpdateListener() {
+            @Override
+            public void onAnimationUpdate(ValueAnimator anim) {
+                sLocBarFocusProg = (Float) anim.getAnimatedValue();
+                int m = computeAnimatedLocBarMarginPx(activity, locBar);
+                ViewGroup.LayoutParams lp = locBar.getLayoutParams();
+                if (lp instanceof ViewGroup.MarginLayoutParams) {
+                    ViewGroup.MarginLayoutParams mlp = (ViewGroup.MarginLayoutParams) lp;
+                    if (mlp.leftMargin != m || mlp.rightMargin != m) {
+                        mlp.leftMargin = m;
+                        mlp.rightMargin = m;
+                        locBar.setLayoutParams(mlp);
+                    }
+                }
+                applyAnimatedLocBarBounds(activity, locBar);
+                CouiLiquidGlassNavBar nav = resolveActiveNavBar(locBar);
+                if (nav != null && nav.blurController != null) {
+                    nav.blurController.update();
+                }
+            }
+        });
+        sLocBarWidthAnim.start();
+    }
 
     /**
      * Strips all peach/pink Material You / Monet wallpaper tinting from the Search screen:
@@ -4741,10 +4852,33 @@ public final class CouiBrowserUiEnhancer {
             }
             int padH = dp(activity, 16);
             int padT = dp(activity, 2);
+            // When IME is dismissed while suggestions stay open, clamp bottom padding strictly ABOVE
+            // the bottom 3-piece floating navigation bar (+14dp breathing gap) so zero overlap occurs!
             int padB = dp(activity, 12);
+            boolean imeVisible = false;
+            int navInset = 0;
+            if (Build.VERSION.SDK_INT >= 30) {
+                WindowInsets wi = root.getRootWindowInsets();
+                if (wi != null) {
+                    imeVisible = wi.isVisible(WindowInsets.Type.ime())
+                            || wi.getInsets(WindowInsets.Type.ime()).bottom > dp(activity, 80);
+                    navInset = wi.getInsets(WindowInsets.Type.navigationBars()).bottom;
+                }
+            }
+            if (!imeVisible) {
+                CouiLiquidGlassNavBar nav = resolveActiveNavBar(suggCont);
+                int navClearance;
+                if (nav != null && nav.isShown() && nav.getHeight() > 0 && nav.getAlpha() > 0.05f) {
+                    navClearance = Math.max(0, Math.round(nav.getHeight() - nav.getTranslationY())) + dp(activity, 14);
+                } else {
+                    navClearance = navInset + dp(activity, 94);
+                }
+                padB = Math.max(padB, navClearance);
+            }
             if (suggCont.getPaddingLeft() != padH || suggCont.getPaddingTop() != padT
                     || suggCont.getPaddingRight() != padH || suggCont.getPaddingBottom() != padB) {
                 suggCont.setPadding(padH, padT, padH, padB);
+                suggCont.requestLayout();
             }
             if (suggCont instanceof ViewGroup) {
                 ((ViewGroup) suggCont).setClipToPadding(false);
@@ -4792,11 +4926,13 @@ public final class CouiBrowserUiEnhancer {
             final ViewGroup dropVg = (ViewGroup) suggDrop;
             if (dropVg.getBackgroundTintList() != null) dropVg.setBackgroundTintList(null);
             dropVg.setElevation(0f);
-            int dropPadV = dp(activity, 4);
+            int dropPadT = dp(activity, 4);
+            int dropPadB = dp(activity, 8);
             if (dropVg.getPaddingLeft() != 0 || dropVg.getPaddingRight() != 0
-                    || dropVg.getPaddingTop() != dropPadV || dropVg.getPaddingBottom() != dropPadV) {
-                dropVg.setPadding(0, dropPadV, 0, dropPadV);
+                    || dropVg.getPaddingTop() != dropPadT || dropVg.getPaddingBottom() != dropPadB) {
+                dropVg.setPadding(0, dropPadT, 0, dropPadB);
             }
+            dropVg.setClipToPadding(true);
             int botPx = computeOmniboxDropdownContentBottom(dropVg);
             Drawable curBg = dropVg.getBackground();
             if (curBg instanceof CouiOmniboxGlassCardDrawable) {
@@ -4824,6 +4960,11 @@ public final class CouiBrowserUiEnhancer {
                     @Override
                     public void onLayoutChange(View v, int l, int t, int r, int b,
                             int ol, int ot, int orr, int ob) {
+                        if (b != ob || t != ot) {
+                            styleOmniboxSearchScreen(activity, root, isDarkMode(activity), true,
+                                    resolveActiveNavBar(v) != null && resolveActiveNavBar(v).blurController != null
+                                            && resolveActiveNavBar(v).blurController.isBlurActive());
+                        }
                         v.invalidate();
                         v.invalidateOutline();
                         CouiLiquidGlassNavBar nav = resolveActiveNavBar(v);
@@ -4947,16 +5088,176 @@ public final class CouiBrowserUiEnhancer {
                 }
             } else if (c instanceof ImageView) {
                 ImageView iv = (ImageView) c;
-                ColorStateList it = iv.getImageTintList();
-                if (it != null && (isMonetChromaticColor(it.getDefaultColor())
-                        || (isDark && Color.red(it.getDefaultColor()) < 100))) {
-                    iv.setImageTintList(ColorStateList.valueOf(subCol));
-                }
+                replaceSuggestionIconWithFluent(iv, ctx, isDark, subCol, titleCol);
             }
 
             if (c instanceof ViewGroup) {
                 neutralizeSearchTree((ViewGroup) c, ctx, isDark, canvasCol, cardCol, titleCol, subCol, depth + 1);
             }
+        }
+    }
+
+    private static final java.util.IdentityHashMap<Drawable.ConstantState, Integer> sSuggestionIconProbeCache =
+            new java.util.IdentityHashMap<>();
+    private static Bitmap sIconProbeBmp;
+    private static Canvas sIconProbeCanvas;
+
+    private static boolean isColorfulSuggestionDrawable(ImageView iv, Drawable d) {
+        if (d == null) return false;
+        if (d instanceof FluentIcons.FluentDrawable) return false;
+        // Tinted ImageViews are always monochrome UI icons (never full-color favicons/entity photos).
+        if (iv != null && iv.getImageTintList() != null) return false;
+        if (d instanceof android.graphics.drawable.BitmapDrawable) {
+            Bitmap bmp = ((android.graphics.drawable.BitmapDrawable) d).getBitmap();
+            if (bmp == null || bmp.isRecycled()) return false;
+            if (bmp.getConfig() == Bitmap.Config.ALPHA_8) return false;
+            int w = bmp.getWidth(), h = bmp.getHeight();
+            if (w <= 0 || h <= 0) return false;
+            int stepX = Math.max(1, w / 5);
+            int stepY = Math.max(1, h / 5);
+            int minLum = 255, maxLum = 0;
+            for (int y = stepY / 2; y < h; y += stepY) {
+                for (int x = stepX / 2; x < w; x += stepX) {
+                    int px = bmp.getPixel(x, y);
+                    if (Color.alpha(px) < 40) continue;
+                    int r = Color.red(px), g = Color.green(px), b = Color.blue(px);
+                    if (Math.max(r, Math.max(g, b)) - Math.min(r, Math.min(g, b)) >= 22) {
+                        return true;
+                    }
+                    int lum = (r * 30 + g * 59 + b * 11) / 100;
+                    if (lum < minLum) minLum = lum;
+                    if (lum > maxLum) maxLum = lum;
+                }
+            }
+            // Only preserve B&W photos with real tonal range (e.g. band photo); flat monochrome PNG icons
+            // (like Material 96x96 ic_share) have maxLum - minLum < 30 and MUST be replaced with Fluent!
+            return (w >= 64 && h >= 64 && (maxLum - minLum) >= 55);
+        }
+        String cn = d.getClass().getName();
+        return cn.contains("RoundedBitmap") || cn.contains("TransitionDrawable");
+    }
+
+    private static int probeMonochromeSuggestionIcon(Drawable d, boolean isRightAction) {
+        Drawable.ConstantState cs = (d != null) ? d.getConstantState() : null;
+        if (cs != null) {
+            Integer cached = sSuggestionIconProbeCache.get(cs);
+            if (cached != null) return cached;
+        }
+        int result = isRightAction ? FluentIcons.ARROW_UP_LEFT : FluentIcons.SEARCH_REGULAR;
+        try {
+            if (sIconProbeBmp == null) {
+                sIconProbeBmp = Bitmap.createBitmap(24, 24, Bitmap.Config.ALPHA_8);
+                sIconProbeCanvas = new Canvas(sIconProbeBmp);
+            }
+            sIconProbeBmp.eraseColor(0);
+            Rect prevBounds = new Rect(d.getBounds());
+            d.setBounds(0, 0, 24, 24);
+            d.draw(sIconProbeCanvas);
+            d.setBounds(prevBounds);
+            if (isRightAction) {
+                int rightMid = Color.alpha(sIconProbeBmp.getPixel(18, 12)) + Color.alpha(sIconProbeBmp.getPixel(19, 12));
+                int topLeft = Color.alpha(sIconProbeBmp.getPixel(6, 6)) + Color.alpha(sIconProbeBmp.getPixel(7, 7));
+                int botRight = Color.alpha(sIconProbeBmp.getPixel(18, 18)) + Color.alpha(sIconProbeBmp.getPixel(17, 17));
+                if (rightMid > 80 && topLeft < 40) {
+                    result = FluentIcons.OPEN;
+                } else if (topLeft > 40 && botRight > 40) {
+                    result = FluentIcons.ARROW_UP_LEFT;
+                }
+            } else {
+                // History clock hands cross dead-center (12,12); magnifying glass lens is hollow at (9..11, 9..11).
+                int centerA = Color.alpha(sIconProbeBmp.getPixel(12, 12))
+                        + Color.alpha(sIconProbeBmp.getPixel(12, 11))
+                        + Color.alpha(sIconProbeBmp.getPixel(11, 12));
+                int lensHollowA = Color.alpha(sIconProbeBmp.getPixel(9, 9))
+                        + Color.alpha(sIconProbeBmp.getPixel(10, 10));
+                int handleA = Color.alpha(sIconProbeBmp.getPixel(19, 19))
+                        + Color.alpha(sIconProbeBmp.getPixel(18, 18));
+                if (centerA > 90 && handleA < 60) {
+                    result = FluentIcons.HISTORY;
+                } else if (lensHollowA < 30 && handleA > 60) {
+                    result = FluentIcons.SEARCH_REGULAR;
+                }
+            }
+        } catch (Throwable ignored) {}
+        if (cs != null && sSuggestionIconProbeCache.size() < 64) {
+            sSuggestionIconProbeCache.put(cs, result);
+        }
+        return result;
+    }
+
+    private static void replaceSuggestionIconWithFluent(ImageView iv, Context ctx, boolean isDark, int subCol, int titleCol) {
+        Drawable d = iv.getDrawable();
+        if (d == null) return;
+        int iconCol = isDark ? 0xB8FFFFFF : 0x8F000000;
+        if (d instanceof FluentIcons.FluentDrawable) {
+            ((FluentIcons.FluentDrawable) d).setColor(iconCol);
+            if (iv.getImageTintList() != null) iv.setImageTintList(null);
+            return;
+        }
+        if (isColorfulSuggestionDrawable(iv, d)) return;
+
+        CharSequence cd = iv.getContentDescription();
+        String desc = (cd != null) ? cd.toString().toLowerCase(java.util.Locale.ROOT) : "";
+        int screenW = ctx.getResources().getDisplayMetrics().widthPixels;
+        int[] loc = new int[2];
+        iv.getLocationOnScreen(loc);
+        boolean isRightAction = (loc[0] > screenW * 0.42f) || iv.isClickable() || iv.hasOnClickListeners();
+
+        int fluentId = -1;
+        if (desc.contains("share") || desc.contains("bagikan") || desc.contains("berbagi")) {
+            fluentId = FluentIcons.SHARE;
+        } else if (desc.contains("copy") || desc.contains("salin")) {
+            fluentId = FluentIcons.COPY;
+        } else if (desc.contains("edit") || desc.contains("ubah") || desc.contains("sunting")) {
+            fluentId = FluentIcons.EDIT;
+        } else if (desc.contains("switch") || desc.contains("beralih") || desc.contains("tab")) {
+            fluentId = FluentIcons.OPEN;
+        } else if (desc.contains("clear") || desc.contains("remove") || desc.contains("delete") || desc.contains("hapus")) {
+            fluentId = FluentIcons.DISMISS;
+        } else if (desc.contains("append") || desc.contains("refine") || desc.contains("tambahkan") || desc.contains("insert")) {
+            fluentId = FluentIcons.ARROW_UP_LEFT;
+        } else if (desc.contains("history") || desc.contains("riwayat") || desc.contains("recent")) {
+            fluentId = FluentIcons.HISTORY;
+        } else if (desc.contains("bookmark") || desc.contains("star")) {
+            fluentId = FluentIcons.BOOKMARK_STAR;
+        } else if (desc.contains("globe") || desc.contains("link") || desc.contains("url")) {
+            fluentId = FluentIcons.LINK;
+        } else if (isRightAction) {
+            // Check if sibling action cluster has 3 buttons (EditUrlSuggestion: Share, Copy, Edit)
+            ViewParent p = iv.getParent();
+            if (p instanceof ViewGroup) {
+                ViewGroup pg = (ViewGroup) p;
+                int rightCount = 0;
+                int myIdx = -1;
+                for (int i = 0; i < pg.getChildCount(); i++) {
+                    View sib = pg.getChildAt(i);
+                    if (sib instanceof ImageView && sib.getVisibility() == View.VISIBLE) {
+                        int[] sl = new int[2];
+                        sib.getLocationOnScreen(sl);
+                        if (sl[0] > screenW * 0.42f || sib.isClickable()) {
+                            if (sib == iv) myIdx = rightCount;
+                            rightCount++;
+                        }
+                    }
+                }
+                if (rightCount == 3 && myIdx >= 0) {
+                    fluentId = (myIdx == 0) ? FluentIcons.SHARE
+                            : (myIdx == 1 ? FluentIcons.COPY : FluentIcons.EDIT);
+                }
+            }
+            if (fluentId < 0) {
+                fluentId = probeMonochromeSuggestionIcon(d, true);
+            }
+        } else {
+            fluentId = probeMonochromeSuggestionIcon(d, false);
+        }
+
+        if (fluentId >= 0) {
+            float szDp = isRightAction ? 19.5f : 20f;
+            iv.setImageTintList(null);
+            iv.clearColorFilter();
+            iv.setScaleType(ImageView.ScaleType.CENTER);
+            iv.setImageDrawable(new FluentIcons.FluentDrawable(ctx, fluentId, szDp, iconCol));
         }
     }
 
@@ -5297,10 +5598,10 @@ public final class CouiBrowserUiEnhancer {
                     sheenPaint.setShader(new LinearGradient(
                             0f, b.top, 0f, b.bottom,
                             isDark
-                                    ? new int[]{0x9909090B, 0x6B09090B, 0x2B09090B, 0x0C09090B, 0x0009090B}
+                                    ? new int[]{0x8F09090B, 0x6209090B, 0x2409090B, 0x0A09090B, 0x0009090B}
                                     : (realBlur
-                                        ? new int[]{0x52F6F7F8, 0x3DF6F7F8, 0x1DF6F7F8, 0x08F6F7F8, 0x00F6F7F8}
-                                        : new int[]{0xCCF2F3F5, 0x99F2F3F5, 0x52F2F3F5, 0x14F2F3F5, 0x00F2F3F5}),
+                                        ? new int[]{0x47FFFFFF, 0x2EFFFFFF, 0x12FFFFFF, 0x05FFFFFF, 0x00FFFFFF}
+                                        : new int[]{0x99F6F7F8, 0x66F6F7F8, 0x28F6F7F8, 0x0AF6F7F8, 0x00F6F7F8}),
                             new float[]{0.00f, 0.42f, 0.76f, 0.90f, 1.00f},
                             Shader.TileMode.CLAMP
                     ));
@@ -5388,7 +5689,7 @@ public final class CouiBrowserUiEnhancer {
             final float ca = contentAlpha;
 
             if (realBlur) {
-                fillPaint.setColor(scaleAlpha(isDark ? 0x94242428 : 0xB8FFFFFF, ca));
+                fillPaint.setColor(scaleAlpha(isDark ? 0x8E222226 : 0x9EFFFFFF, ca));
                 canvas.drawRoundRect(rf, r, r, fillPaint);
 
                 if (w != cachedW || h != cachedH || isDark != cachedDark) {
@@ -5446,20 +5747,31 @@ public final class CouiBrowserUiEnhancer {
      */
     static final class CouiSearchGlassIconDrawable extends Drawable {
         private boolean isDark;
+        private boolean isFocused;
         private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final int sizePx;
         private final float glyphPx;
 
         CouiSearchGlassIconDrawable(Context ctx, boolean isDark) {
+            this(ctx, isDark, false);
+        }
+
+        CouiSearchGlassIconDrawable(Context ctx, boolean isDark, boolean isFocused) {
             this.isDark = isDark;
+            this.isFocused = isFocused;
             this.sizePx = dp(ctx, 20f);
             this.glyphPx = dpF(ctx, 19.5f);
             paint.setStyle(Paint.Style.FILL);
         }
 
         void setDarkMode(boolean dark) {
-            if (this.isDark != dark) {
+            setAppearance(dark, this.isFocused);
+        }
+
+        void setAppearance(boolean dark, boolean focused) {
+            if (this.isDark != dark || this.isFocused != focused) {
                 this.isDark = dark;
+                this.isFocused = focused;
                 invalidateSelf();
             }
         }
@@ -5470,7 +5782,10 @@ public final class CouiBrowserUiEnhancer {
         @Override
         public void draw(Canvas canvas) {
             Rect b = getBounds();
-            paint.setColor(isDark ? 0xB3FFFFFF : 0xFF686D74);
+            int col = isFocused
+                    ? (isDark ? 0xFFFFFFFF : 0xFF000000)
+                    : (isDark ? 0x8AFFFFFF : 0x78000000);
+            paint.setColor(col);
             FluentIcons.drawCentered(canvas, FluentIcons.SEARCH_REGULAR, b.exactCenterX(), b.exactCenterY(), glyphPx, paint);
         }
 
@@ -9330,7 +9645,9 @@ public final class CouiBrowserUiEnhancer {
             return HIDDEN_API_AVAILABLE;
         }
 
-        private static final int PROG_BANDS = 12;
+        // 4 contiguous progressive bands keep total simultaneous blur layers <= 7-8 (under ColorOS
+        // SurfaceFlinger's per-frame blur cap so nav bar + flyout + progressive top bar ALL blur simultaneously!).
+        private static final int PROG_BANDS = 4;
 
         private static final class SlotLayer {
             final SurfaceControl parent;
@@ -9338,6 +9655,7 @@ public final class CouiBrowserUiEnhancer {
             final Rect crop = new Rect();
             float cornerRadius = -1f;
             int blurRadius = -1;
+            float alpha = -1f;
             int rawTop = Integer.MIN_VALUE;
             int rawBottom = Integer.MIN_VALUE;
             boolean darkApplied = false;
@@ -9347,6 +9665,7 @@ public final class CouiBrowserUiEnhancer {
             int[] progBot;
             int[] progRad;
             boolean[] progVis;
+            float progAlpha = -1f;
             int progLeft = Integer.MIN_VALUE;
             int progRight = Integer.MIN_VALUE;
 
@@ -9354,6 +9673,18 @@ public final class CouiBrowserUiEnhancer {
                 this.parent = parent;
                 this.child = child;
             }
+        }
+
+        private static float computeEffectiveAlpha(View v) {
+            float a = 1f;
+            View cur = v;
+            while (cur != null) {
+                a *= cur.getAlpha();
+                if (a <= 0.005f) return 0f;
+                ViewParent p = cur.getParent();
+                cur = (p instanceof View) ? (View) p : null;
+            }
+            return Math.max(0f, Math.min(1f, a));
         }
 
         private final Activity activity;
@@ -9634,8 +9965,9 @@ public final class CouiBrowserUiEnhancer {
                     View target = slotViews[slot];
                     SlotLayer sl = arr[slot];
 
+                    float effAlpha = computeEffectiveAlpha(target);
                     boolean targetVisible = (target != null && target.isShown()
-                            && target.getAlpha() > 0.05f
+                            && effAlpha > 0.03f
                             && target.getWidth() > 0 && target.getHeight() > 0);
                     if (!targetVisible) {
                         tx = hideSlotLayer(sl, tx);
@@ -9709,9 +10041,9 @@ public final class CouiBrowserUiEnhancer {
                     int blurPx = dp(activity, slotBlurDp[slot] > 0 ? slotBlurDp[slot] : 14);
 
                     if (slot == SLOT_ADDRESS_BAR) {
-                        // SurfaceFlinger EffectLayers ignore setBlurRegions when backgroundBlurRadius==0,
-                        // whereas 12 contiguous stepped EffectLayer bands using setBackgroundBlurRadius
-                        // render smooth 0% (bottom apron) -> ~50% (status bar) progressive blur at 120Hz!
+                        // 4 contiguous EffectLayer bands (<= 7-8 total SF blur layers!) render smooth
+                        // 0% (bottom apron) -> ~50% (status bar) progressive blur at 120Hz while keeping
+                        // full hardware blur alive on the bottom nav bar & hamburger flyout menu!
                         if (sl.visible || sl.blurRadius != 0) {
                             if (tx == null) tx = new SurfaceControl.Transaction();
                             M_SET_BLUR_RADIUS.invoke(tx, sl.child, 0);
@@ -9729,12 +10061,17 @@ public final class CouiBrowserUiEnhancer {
                         int svH = primarySv.getHeight();
                         float totalH = Math.max(1f, (float) (rawBottomPx - rawTopPx));
                         boolean lrChanged = (sl.progLeft != left || sl.progRight != right);
+                        boolean alphaChanged = Math.abs(sl.progAlpha - effAlpha) > 0.015f;
+                        // Capsule-aligned 4-band progressive curve (0..28% status top 44px, 28..56% upper pill 34px,
+                        // 56..85% pill body 24px matching Settings frosted glass, 85..100% bottom apron 8px -> 0px).
+                        final float[] progStops = {0.00f, 0.28f, 0.56f, 0.85f, 1.00f};
+                        final float[] progWeights = {1.04f, 0.80f, 0.57f, 0.19f};
                         for (int bi = 0; bi < PROG_BANDS; bi++) {
-                            int bt = Math.max(0, rawTopPx + Math.round((totalH * bi) / PROG_BANDS));
-                            int bb = Math.min(svH, rawTopPx + Math.round((totalH * (bi + 1)) / PROG_BANDS));
-                            float t = 1f - ((bi + 0.5f) / PROG_BANDS);
-                            float ratio = (float) Math.pow(Math.max(0f, t), 1.15);
-                            int wantRad = (bb > bt && right > left) ? Math.max(2, Math.round(blurPx * ratio)) : 0;
+                            int bt = Math.max(0, rawTopPx + Math.round(totalH * progStops[bi]));
+                            int bb = Math.min(svH, rawTopPx + Math.round(totalH * progStops[bi + 1]));
+                            float bw = (bi < progWeights.length) ? progWeights[bi] : 0.19f;
+                            int wantRad = (bb > bt && right > left)
+                                    ? Math.max(2, Math.round(blurPx * bw * effAlpha)) : 0;
                             boolean wantVis = (wantRad > 0 && bb > bt && right > left);
                             SurfaceControl bsc = sl.progBands[bi];
                             if (!wantVis) {
@@ -9751,12 +10088,13 @@ public final class CouiBrowserUiEnhancer {
                                 bsc = createNamedEffectLayer(primaryParentSc, "coui-glass-blur-" + slot + "-b" + bi);
                                 sl.progBands[bi] = bsc;
                             }
-                            if (!sl.progVis[bi] || lrChanged || sl.progTop[bi] != bt
+                            if (!sl.progVis[bi] || lrChanged || alphaChanged || sl.progTop[bi] != bt
                                     || sl.progBot[bi] != bb || sl.progRad[bi] != wantRad) {
                                 if (tx == null) tx = new SurfaceControl.Transaction();
                                 tmpCrop.set(left, bt, right, bb);
                                 tx.setCrop(bsc, tmpCrop);
-                                tx.setLayer(bsc, 2 + slot);
+                                tx.setLayer(bsc, 2);
+                                tx.setAlpha(bsc, effAlpha);
                                 M_SET_CORNER_RADIUS.invoke(tx, bsc, 0f);
                                 M_SET_BLUR_RADIUS.invoke(tx, bsc, wantRad);
                                 tx.setVisibility(bsc, true);
@@ -9768,18 +10106,26 @@ public final class CouiBrowserUiEnhancer {
                         }
                         sl.progLeft = left;
                         sl.progRight = right;
+                        sl.progAlpha = effAlpha;
                         anyActive = true;
                         continue;
                     }
 
+                    int effBlurPx = Math.max(1, Math.round(blurPx * effAlpha));
                     if (!sl.visible || !tmpCrop.equals(sl.crop)
                             || Math.abs(scaledCorner - sl.cornerRadius) > 0.5f
-                            || blurPx != sl.blurRadius
+                            || effBlurPx != sl.blurRadius
+                            || Math.abs(effAlpha - sl.alpha) > 0.015f
                             || sl.darkApplied != darkMode) {
                         if (tx == null) tx = new SurfaceControl.Transaction();
                         tx.setCrop(sl.child, tmpCrop);
-                        int layerZ = (slot == SLOT_OMNIBOX_BACKDROP) ? 1 : (2 + slot);
+                        int layerZ;
+                        if (slot == SLOT_OMNIBOX_BACKDROP) layerZ = 1;
+                        else if (slot == SLOT_LEFT || slot == SLOT_CENTER || slot == SLOT_RIGHT || slot == SLOT_EXTENSION) layerZ = 6 + (slot == SLOT_EXTENSION ? 3 : slot);
+                        else if (slot == SLOT_LOCATION_CAPSULE) layerZ = 10;
+                        else layerZ = 11 + (slot % 3); // Flyout, ContextMenu, OmniboxCard highest priority!
                         tx.setLayer(sl.child, layerZ);
+                        tx.setAlpha(sl.child, effAlpha);
                         // On ColorOS 17, standard setCornerRadius(sc, r) injects default smoothCornerWeight=1.7f
                         // (G2 squircle), protruding ~11px outside circular height/2f capsule corners!
                         // Use setCornerRadiusExt(sc, r, 0.0f) on circular/capsule slots so SurfaceFlinger clips
@@ -9801,7 +10147,7 @@ public final class CouiBrowserUiEnhancer {
                                 try {
                                     float[] bp = buildOplusBlurParam(darkMode,
                                             slot == SLOT_FLYOUT || slot == SLOT_CONTEXT_MENU || slot == SLOT_OMNIBOX_CARD);
-                                    M_SET_BLUR_RADIUS_PARAMS.invoke(tx, sl.child, blurPx, bp);
+                                    M_SET_BLUR_RADIUS_PARAMS.invoke(tx, sl.child, effBlurPx, bp);
                                     appliedCustomized = true;
                                 } catch (Throwable t) {
                                     oplusParamsFailed = true;
@@ -9809,7 +10155,7 @@ public final class CouiBrowserUiEnhancer {
                                 }
                             }
                             if (!appliedCustomized) {
-                                M_SET_BLUR_RADIUS.invoke(tx, sl.child, blurPx);
+                                M_SET_BLUR_RADIUS.invoke(tx, sl.child, effBlurPx);
                             }
                             if (!isCapsuleSlot && M_SET_COLOR_TRANSFORM != null && !colorTxFailed
                                     && slot != SLOT_OMNIBOX_BACKDROP) {
@@ -9828,7 +10174,8 @@ public final class CouiBrowserUiEnhancer {
                         sl.rawTop = rawTopPx;
                         sl.rawBottom = rawBottomPx;
                         sl.cornerRadius = scaledCorner;
-                        sl.blurRadius = blurPx;
+                        sl.blurRadius = effBlurPx;
+                        sl.alpha = effAlpha;
                         sl.darkApplied = darkMode;
                         sl.visible = true;
                     }
@@ -9838,6 +10185,9 @@ public final class CouiBrowserUiEnhancer {
 
             if (tx != null) {
                 rootSc.applyTransactionOnDraw(tx);
+                // Ensure ViewRootImpl commits the frame-locked SurfaceControl transaction on THIS VSync
+                // even when only an overlay/toolbar sibling moved (zero layer delay, zero idle redraws!).
+                hostView.invalidate();
             }
 
             boolean prevActive = hasActiveBlur;
@@ -10689,12 +11039,12 @@ public final class CouiBrowserUiEnhancer {
 
         int adjustBrowserControlsConstraintsForTab(Object tab, int origConstraints) {
             if (origConstraints == 2) return 2;
-            if (!barsHiddenByScroll) return origConstraints;
-            Window w = activity.getWindow();
-            View decor = (w != null) ? w.getDecorView() : null;
-            if (shouldForceShowBars(decor)) return origConstraints;
+            if (inNtp || inTabSwitcher) return origConstraints;
             Object activeTab = getActiveTabFromBcm();
             if (activeTab != null && tab != null && tab != activeTab) return origConstraints;
+            // Always keep Blink's BrowserControlsState = HIDDEN (contentOff = 0) on eligible web tabs so
+            // webpages flow edge-to-edge behind y=0..320 with ZERO solid white 317px compositor slab at
+            // rest, during scroll, on scroll-up reveal, and when omnibox focus opens!
             if (isEligibleWebTab(tab)) {
                 return 2; // BrowserControlsState.HIDDEN
             }
@@ -10711,17 +11061,10 @@ public final class CouiBrowserUiEnhancer {
             Object tab = getActiveTabFromBcm();
             if (!isEligibleWebTab(tab)) return;
             try {
-                int topH = getLiveTopControlsHeightPx();
-                int currentState;
-                if (hide) {
-                    currentState = 2; // BrowserControlsState.HIDDEN
-                    lastPushHideMs = SystemClock.uptimeMillis();
-                } else {
-                    // Near page top (or nav/focus forceShow) restore SHOWN (1) so header doesn't cover page top;
-                    // mid-page use BOTH (3) so webpage stays behind the translucent glass bar with zero jump.
-                    currentState = (forceShownOnShow || lastWebScrollYPx <= topH + dp(activity, 12)) ? 1 : 3;
-                }
-                tkfUpdateMethod.invoke(null, currentState, tab, animate);
+                // Keep Blink contentOff=0 (HIDDEN) permanently on web tabs so our floating progressive glass
+                // address bar overlays live webpage content with ZERO white margin push-down!
+                lastPushHideMs = SystemClock.uptimeMillis();
+                tkfUpdateMethod.invoke(null, 2, tab, animate);
                 lastEffYAtWebUpdate = Integer.MIN_VALUE;
             } catch (Throwable t) {
                 Log.w(TAG, "pushChromiumBrowserControls err", t);
@@ -11697,15 +12040,12 @@ public final class CouiBrowserUiEnhancer {
                     if (barsHiddenByScroll && shouldForceShowBars(decor)) {
                         setBarsHiddenByScroll(false);
                     }
-                    // Only re-assert HIDDEN if Blink's contentOff has genuinely stalled (no decrease for >= 400ms)
-                    // so we NEVER interrupt an in-flight 200ms Blink collapse animation!
-                    if (barsHiddenByScroll && !shouldForceShowBars(decor) && !isInViewBackdropMode()) {
+                    // Keep Blink's top contentOffset permanently collapsed (0px) on eligible web tabs so
+                    // webpages always flow edge-to-edge behind our translucent progressive glass header!
+                    if (!isInViewBackdropMode() && !isFullscreen) {
                         int liveOff = getLiveContentOffsetPx();
-                        if (liveOff > 2 && hideReassertCount < 2
-                                && (now - lastPushHideMs >= 450L)
-                                && (now - lastContentOffDecreaseMs >= 350L)) {
-                            hideReassertCount++;
-                            pushChromiumBrowserControls(true, true, false);
+                        if (liveOff > 2 && (now - lastPushHideMs >= 300L)) {
+                            pushChromiumBrowserControls(true, false, false);
                         }
                     }
                     if (cachedControlContainer != null) {

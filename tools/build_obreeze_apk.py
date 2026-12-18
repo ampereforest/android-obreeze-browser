@@ -226,7 +226,7 @@ def patch_android_manifest(axml_bytes):
                         val_type = raw[aoff + 15]
                         val_data = struct.unpack_from("<I", raw, aoff + 16)[0]
                         assert val_type == 0x10, f"Expected TYPE_INT_DEC (0x10), got 0x{val_type:02x}"
-                        new_ver = val_data + 1
+                        new_ver = val_data + 2
                         struct.pack_into("<I", raw, aoff + 16, new_ver)
                         ver_bumped = True
                         print(f"  [AXML] Bumped android:versionCode {val_data} -> {new_ver}")

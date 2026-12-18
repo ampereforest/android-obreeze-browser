@@ -81,7 +81,8 @@ public final class FluentIcons {
     public static final int ARROW_DOWNLOAD = 57;
     public static final int ARROW_SYNC = 58;
     public static final int SHIELD_CHECKMARK = 59;
-    public static final int COUNT = 60;
+    public static final int ARROW_UP_LEFT = 60;
+    public static final int COUNT = 61;
 
     private static final Path[] CACHE = new Path[COUNT];
     private static final float[][] DATA = new float[COUNT][];
@@ -393,8 +394,29 @@ public final class FluentIcons {
             case ARROW_DOWNLOAD: return data_ARROW_DOWNLOAD();
             case ARROW_SYNC: return data_ARROW_SYNC();
             case SHIELD_CHECKMARK: return data_SHIELD_CHECKMARK();
+            case ARROW_UP_LEFT: return mirrorX(data_ARROW_UP_RIGHT());
             default: return new float[0];
         }
+    }
+
+    /** Horizontally mirrors a 24x24 Fluent path array across x=12 (e.g. ARROW_UP_RIGHT -> ARROW_UP_LEFT). */
+    private static float[] mirrorX(float[] src) {
+        float[] dst = new float[src.length];
+        int i = 0;
+        while (i < src.length) {
+            int op = (int) src[i];
+            dst[i++] = op;
+            if (op == OP_M || op == OP_L) {
+                dst[i] = 24f - src[i]; i++;
+                dst[i] = src[i]; i++;
+            } else if (op == OP_C) {
+                for (int k = 0; k < 3; k++) {
+                    dst[i] = 24f - src[i]; i++;
+                    dst[i] = src[i]; i++;
+                }
+            }
+        }
+        return dst;
     }
 
     // fluent:arrow-download-24-regular
