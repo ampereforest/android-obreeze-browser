@@ -180,6 +180,7 @@ def patch_android_manifest(axml_bytes):
     """
     1. Rewrites OLD_PKG -> NEW_PKG across the AXML string pool.
     2. Flips android:extractNativeLibs (attr resId 0x010104ea) from false -> true in-place.
+    3. Bumps android:versionCode (attr resId 0x0101021b) by +1 over upstream base.
     """
     ftype, fhdr, fsize = struct.unpack_from("<HHI", axml_bytes, 0)
     assert ftype == 0x0003, f"Expected AXML 0x0003, got 0x{ftype:04x}"
@@ -188,6 +189,7 @@ def patch_android_manifest(axml_bytes):
     pos = fhdr
     chunks = []
     res_map = []
+    ver_bumped = False
     while pos < len(axml_bytes):
         ct, ch, cs = struct.unpack_from("<HHI", axml_bytes, pos)
         raw = bytearray(axml_bytes[pos : pos + cs])
@@ -212,14 +214,25 @@ def patch_android_manifest(axml_bytes):
             for ai in range(attr_count):
                 aoff = base + ai * attr_size
                 name_idx = struct.unpack_from("<i", raw, aoff + 4)[0]
-                if 0 <= name_idx < len(res_map) and res_map[name_idx] == 0x010104ea:
-                    val_type = raw[aoff + 15]
-                    val_data = struct.unpack_from("<I", raw, aoff + 16)[0]
-                    assert val_type == 0x12, f"Expected TYPE_INT_BOOLEAN (0x12), got 0x{val_type:02x}"
-                    struct.pack_into("<I", raw, aoff + 16, 0xFFFFFFFF)
-                    print(f"  [AXML] Flipped android:extractNativeLibs 0x{val_data:x} -> true (0xffffffff)")
+                if 0 <= name_idx < len(res_map):
+                    rid = res_map[name_idx]
+                    if rid == 0x010104ea:  # android:extractNativeLibs
+                        val_type = raw[aoff + 15]
+                        val_data = struct.unpack_from("<I", raw, aoff + 16)[0]
+                        assert val_type == 0x12, f"Expected TYPE_INT_BOOLEAN (0x12), got 0x{val_type:02x}"
+                        struct.pack_into("<I", raw, aoff + 16, 0xFFFFFFFF)
+                        print(f"  [AXML] Flipped android:extractNativeLibs 0x{val_data:x} -> true (0xffffffff)")
+                    elif rid == 0x0101021b and not ver_bumped:  # android:versionCode
+                        val_type = raw[aoff + 15]
+                        val_data = struct.unpack_from("<I", raw, aoff + 16)[0]
+                        assert val_type == 0x10, f"Expected TYPE_INT_DEC (0x10), got 0x{val_type:02x}"
+                        new_ver = val_data + 1
+                        struct.pack_into("<I", raw, aoff + 16, new_ver)
+                        ver_bumped = True
+                        print(f"  [AXML] Bumped android:versionCode {val_data} -> {new_ver}")
         chunks.append(bytes(raw))
         pos += cs
+    assert ver_bumped, "Failed to find android:versionCode (0x0101021b) in AndroidManifest.xml"
 
     out = bytearray()
     total_size = fhdr + sum(len(c) for c in chunks)

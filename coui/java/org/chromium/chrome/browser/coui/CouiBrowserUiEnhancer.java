@@ -74,6 +74,7 @@ import android.view.WindowInsets;
 import android.view.WindowInsetsController;
 import android.view.WindowManager;
 import android.view.accessibility.AccessibilityEvent;
+import android.view.inputmethod.InputMethodManager;
 import android.view.animation.DecelerateInterpolator;
 import android.view.animation.Interpolator;
 import android.view.animation.OvershootInterpolator;
@@ -486,6 +487,30 @@ public final class CouiBrowserUiEnhancer {
         } catch (Throwable t) {
             return false;
         }
+    }
+
+    private static Typeface sCouiSansRegular;
+    private static Typeface sCouiSansMedium;
+
+    static Typeface getCouiSansTypeface(boolean medium) {
+        if (medium) {
+            if (sCouiSansMedium == null) {
+                try {
+                    sCouiSansMedium = Typeface.create("sans-serif-medium", Typeface.NORMAL);
+                } catch (Throwable t) {
+                    sCouiSansMedium = Typeface.DEFAULT_BOLD;
+                }
+            }
+            return sCouiSansMedium;
+        }
+        if (sCouiSansRegular == null) {
+            try {
+                sCouiSansRegular = Typeface.create("sans-serif", Typeface.NORMAL);
+            } catch (Throwable t) {
+                sCouiSansRegular = Typeface.DEFAULT;
+            }
+        }
+        return sCouiSansRegular;
     }
 
     private static int blendArgb(int c0, int c1, float t) {
@@ -4017,20 +4042,22 @@ public final class CouiBrowserUiEnhancer {
     }
 
     static CouiTopHeaderGlassDrawable ensureHeaderGlassView(Activity activity, View controlContainer,
-            boolean isDark, boolean glassActive) {
+            boolean isDark, boolean glassActive, boolean focused) {
         if (!(controlContainer instanceof ViewGroup)) return null;
         ViewGroup cc = (ViewGroup) controlContainer;
+        cc.setClipChildren(false);
+        cc.setClipToPadding(false);
         View first = cc.findViewWithTag(HEADER_GLASS_TAG);
         if (first instanceof CouiHeaderGlassView && first.getParent() == cc) {
             CouiTopHeaderGlassDrawable g = ((CouiHeaderGlassView) first).glass;
-            g.updateState(isDark, glassActive);
+            g.updateState(isDark, glassActive, focused);
             if (first.getHeight() != cc.getHeight() && !first.isLayoutRequested()) {
                 first.requestLayout(); // parent re-sized without a match_parent re-measure pass
             }
             return g;
         }
         if (first != null && first.getParent() instanceof ViewGroup) ((ViewGroup) first.getParent()).removeView(first);
-        CouiTopHeaderGlassDrawable g = new CouiTopHeaderGlassDrawable(activity, isDark, glassActive);
+        CouiTopHeaderGlassDrawable g = new CouiTopHeaderGlassDrawable(activity, isDark, glassActive, focused);
         // Appended LAST (Chromium addresses control_container children by index, e.g. getChildAt(0) ==
         // toolbar_container) and pushed BEHIND its siblings with translationZ = -1 (FrameLayout draws and
         // dispatches touches in Z order; this view is not clickable either way).
@@ -4092,7 +4119,7 @@ public final class CouiBrowserUiEnhancer {
 
             View urlBar = root.findViewById(ID_URL_BAR);
             boolean focused = (urlBar != null && urlBar.hasFocus());
-            boolean glassHeaderActive = realBlur && !focused && !inTabSwitcher && !isFullscreen;
+            boolean glassHeaderActive = realBlur && !inTabSwitcher && !isFullscreen;
 
             // Round 12: Enforce status bar icon contrast (fixes white icons on keybox.tryigit.dev),
             // apply 1.30x statusBarHeight top inset to Tab Switcher, and style NTP to 1:1 COUI tokens.
@@ -4104,12 +4131,26 @@ public final class CouiBrowserUiEnhancer {
             // instead of an opaque 320px white header bar!).
             boolean hideHeaderForWallpaperedNtp = ntpHasWallpaper && !isFullscreen && !focused;
 
-            // 1. Full-width Frosted Liquid Glass Top Header Backdrop on ID_CONTROL_CONTAINER
-            //    (Round 12: no longer hard-pinned at y=0; CouiLiquidGlassNavBar drives Echo-Music auto-hide!)
+            // 1. Progressive-blur translucent top header backdrop on ID_CONTROL_CONTAINER (0 -> ~50% blur,
+            //    0 -> ~30% Light / ~45% Dark gradient, ZERO solid header background).
             View controlContainer = root.findViewById(ID_CONTROL_CONTAINER);
             CouiTopHeaderGlassDrawable headerGlass = null;
             if (controlContainer != null) {
-                headerGlass = ensureHeaderGlassView(activity, controlContainer, isDark, glassHeaderActive);
+                headerGlass = ensureHeaderGlassView(activity, controlContainer, isDark, glassHeaderActive, focused);
+                if (headerGlass != null) {
+                    int focusedStopY = -1;
+                    if (focused) {
+                        View scv = root.findViewById(ID_OMNIBOX_SUGGESTIONS_CONTAINER);
+                        if (scv != null && scv.getVisibility() == View.VISIBLE) {
+                            int[] locA = new int[2];
+                            int[] locB = new int[2];
+                            controlContainer.getLocationOnScreen(locA);
+                            scv.getLocationOnScreen(locB);
+                            focusedStopY = Math.max(0, locB[1] - locA[1]);
+                        }
+                    }
+                    headerGlass.setFocusedScrimStopY(focusedStopY);
+                }
                 if (controlContainer.getBackground() != null) {
                     controlContainer.setBackground(null);
                 }
@@ -4196,8 +4237,8 @@ public final class CouiBrowserUiEnhancer {
             if (locBar != null) {
                 ViewGroup.LayoutParams rawLp = locBar.getLayoutParams();
                 int targetH = dp(activity, 40);
-                int targetHPad = dp(activity, 14);
-                int targetTop = Math.round(dpF(activity, 4.3f));
+                int targetHPad = dp(activity, 12);
+                int targetTop = Math.round(dpF(activity, 5.0f));
                 if (rawLp instanceof ViewGroup.MarginLayoutParams) {
                     ViewGroup.MarginLayoutParams mlp = (ViewGroup.MarginLayoutParams) rawLp;
                     int targetMarginH = dp(activity, 16);
@@ -4230,8 +4271,7 @@ public final class CouiBrowserUiEnhancer {
                         locBar.setLayoutParams(mlp);
                     }
                 }
-                // Start padding 5.5dp puts the lens center at x=122 like settings-search-example.jpg
-                int targetStartPad = Math.round(dpF(activity, 5.5f));
+                int targetStartPad = dp(activity, 10);
                 if (locBar.getPaddingLeft() != targetStartPad || locBar.getPaddingRight() != targetHPad
                         || locBar.getPaddingTop() != 0 || locBar.getPaddingBottom() != 0) {
                     locBar.setPadding(targetStartPad, 0, targetHPad, 0);
@@ -4347,8 +4387,18 @@ public final class CouiBrowserUiEnhancer {
                         // (182px) inside our 40dp pill, which pushed the centered icon 26px low. Make it
                         // fill the pill height so the icon is optically dead-center with the URL text.
                         ViewGroup.LayoutParams plp = ll.getLayoutParams();
-                        if (plp != null && plp.height != ViewGroup.LayoutParams.MATCH_PARENT) {
+                        if (plp != null && (plp.height != ViewGroup.LayoutParams.MATCH_PARENT
+                                || (plp instanceof ViewGroup.MarginLayoutParams
+                                    && (((ViewGroup.MarginLayoutParams) plp).leftMargin != 0
+                                        || ((ViewGroup.MarginLayoutParams) plp).getMarginStart() != 0)))) {
                             plp.height = ViewGroup.LayoutParams.MATCH_PARENT;
+                            if (plp instanceof ViewGroup.MarginLayoutParams) {
+                                ViewGroup.MarginLayoutParams mplp = (ViewGroup.MarginLayoutParams) plp;
+                                mplp.leftMargin = 0;
+                                mplp.setMarginStart(0);
+                                mplp.topMargin = 0;
+                                mplp.bottomMargin = 0;
+                            }
                             if (plp instanceof LinearLayout.LayoutParams) {
                                 ((LinearLayout.LayoutParams) plp).gravity = Gravity.CENTER_VERTICAL;
                             }
@@ -4357,12 +4407,11 @@ public final class CouiBrowserUiEnhancer {
                         if ((ll.getGravity() & Gravity.VERTICAL_GRAVITY_MASK) != Gravity.CENTER_VERTICAL) {
                             ll.setGravity((ll.getGravity() & ~Gravity.VERTICAL_GRAVITY_MASK) | Gravity.CENTER_VERTICAL);
                         }
-                        if (ll.getPaddingTop() != 0 || ll.getPaddingBottom() != 0) {
-                            ll.setPadding(ll.getPaddingLeft(), 0, ll.getPaddingRight(), 0);
+                        if (ll.getPaddingLeft() != 0 || ll.getPaddingTop() != 0 || ll.getPaddingBottom() != 0) {
+                            ll.setPadding(0, 0, ll.getPaddingRight(), 0);
                         }
                         if (ll.getTranslationY() != 0f) ll.setTranslationY(0f);
-                        // Shrink the 8dp icon->text holding space to 2.5dp: text starts at x=183 (1:1 target)
-                        int wantGap = Math.round(dpF(activity, 2.5f));
+                        int wantGap = dp(activity, 6);
                         for (int ci = 0; ci < ll.getChildCount(); ci++) {
                             View gap = ll.getChildAt(ci);
                             if (gap == iv || gap instanceof ImageView || gap instanceof ViewGroup) continue;
@@ -4379,8 +4428,9 @@ public final class CouiBrowserUiEnhancer {
                     if (statusContainer.getVisibility() != View.VISIBLE) {
                         statusContainer.setVisibility(View.VISIBLE);
                     }
-                    if (statusContainer.getPaddingTop() != 0 || statusContainer.getPaddingBottom() != 0) {
-                        statusContainer.setPadding(statusContainer.getPaddingLeft(), 0, statusContainer.getPaddingRight(), 0);
+                    if (statusContainer.getPaddingLeft() != 0 || statusContainer.getPaddingRight() != 0
+                            || statusContainer.getPaddingTop() != 0 || statusContainer.getPaddingBottom() != 0) {
+                        statusContainer.setPadding(0, 0, 0, 0);
                     }
                     ViewGroup.LayoutParams slp = statusContainer.getLayoutParams();
                     if (slp instanceof FrameLayout.LayoutParams) {
@@ -4515,15 +4565,19 @@ public final class CouiBrowserUiEnhancer {
                         tv.setLayoutParams(ulp);
                     }
                     float wantSizePx = TypedValue.applyDimension(
-                            TypedValue.COMPLEX_UNIT_SP, 15.5f, activity.getResources().getDisplayMetrics());
+                            TypedValue.COMPLEX_UNIT_SP, 15.0f, activity.getResources().getDisplayMetrics());
                     if (Math.abs(tv.getTextSize() - wantSizePx) > 0.5f) {
                         tv.setTextSize(TypedValue.COMPLEX_UNIT_PX, wantSizePx);
+                    }
+                    Typeface wantTf = getCouiSansTypeface(false);
+                    if (tv.getTypeface() != wantTf) {
+                        tv.setTypeface(wantTf);
                     }
                 }
             }
 
-            // 5. Nuke Monet completely from the Search screen (omnibox suggestions & dropdown rows)
-            styleOmniboxSearchScreen(activity, root, isDark, focused);
+            // 5. Style floating glass omnibox suggestions card & backdrop (ZERO solid opaque curtain)
+            styleOmniboxSearchScreen(activity, root, isDark, focused, realBlur);
         } catch (Throwable t) {
             if (!sStyleErrLogged) { sStyleErrLogged = true; Log.w(TAG, "styleTopAddressBarGlass failed", t); }
         }
@@ -4535,10 +4589,138 @@ public final class CouiBrowserUiEnhancer {
      * omnibox_suggestions_container, omnibox_suggestions_dropdown, suggestion cards, history rows,
      * and icon pills render 100% in neutral COUI ColorOS 17 Light (#F0F1F3/#FFFFFF) & Dark (#000000/#1C1C1E).
      */
-    private static void styleOmniboxSearchScreen(Activity activity, View root, boolean isDark, boolean focused) {
+    private static final String OMNIBOX_CARD_TAG = "coui_omnibox_glass_card";
+    private static final String OMNIBOX_SCRIM_TAG = "coui_omnibox_glass_scrim";
+
+    static void dismissOmniboxFocus(Activity activity, View root) {
+        if (activity == null) return;
+        try {
+            View urlBar = (root != null) ? root.findViewById(ID_URL_BAR) : activity.findViewById(ID_URL_BAR);
+            if (urlBar != null) {
+                InputMethodManager imm = (InputMethodManager) activity.getSystemService(Context.INPUT_METHOD_SERVICE);
+                if (imm != null) {
+                    imm.hideSoftInputFromWindow(urlBar.getWindowToken(), 0);
+                }
+                if (urlBar.hasFocus()) {
+                    urlBar.clearFocus();
+                }
+            }
+            View backBtn = (root != null) ? root.findViewById(0x7f0108f7) : activity.findViewById(0x7f0108f7);
+            if (backBtn != null && backBtn.getVisibility() == View.VISIBLE) {
+                backBtn.performClick();
+            } else {
+                View focusSink = (root != null) ? root.findViewById(ID_CONTROL_CONTAINER) : null;
+                if (focusSink != null) {
+                    focusSink.setFocusableInTouchMode(true);
+                    focusSink.requestFocus();
+                }
+            }
+        } catch (Throwable t) {
+            Log.w(TAG, "dismissOmniboxFocus err", t);
+        }
+    }
+
+    static int computeOmniboxDropdownContentBottom(ViewGroup dropdown) {
+        if (dropdown == null || dropdown.getVisibility() != View.VISIBLE) return 0;
+        int n = dropdown.getChildCount();
+        if (n <= 0) return 0;
+        int maxBot = 0;
+        for (int i = 0; i < n; i++) {
+            View c = dropdown.getChildAt(i);
+            if (c != null && c.getVisibility() == View.VISIBLE && c.getHeight() > 0) {
+                int b = Math.round(c.getBottom() + c.getTranslationY());
+                if (b > maxBot) maxBot = b;
+            }
+        }
+        if (maxBot <= 0) return 0;
+        int pad = dp(dropdown.getContext(), 8);
+        int h = dropdown.getHeight();
+        return (h > 0) ? Math.min(h, maxBot + pad) : (maxBot + pad);
+    }
+
+    static final class CouiOmniboxGlassCardDrawable extends Drawable {
+        private final Context ctx;
+        private final View host;
+        private boolean isDark;
+        private boolean realBlur;
+        private final Paint fillPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint sheenPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint rimPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final RectF cardRf = new RectF();
+        private LinearGradient cachedSheen;
+        private int cachedH = -1;
+        private boolean cachedDark = false;
+        private int contentBottomPx = 0;
+
+        CouiOmniboxGlassCardDrawable(Context ctx, View host, boolean isDark, boolean realBlur) {
+            this.ctx = ctx;
+            this.host = host;
+            this.isDark = isDark;
+            this.realBlur = realBlur;
+            rimPaint.setStyle(Paint.Style.STROKE);
+        }
+
+        void updateState(boolean dark, boolean blur, int botPx) {
+            if (this.isDark != dark || this.realBlur != blur || Math.abs(this.contentBottomPx - botPx) > 2) {
+                this.isDark = dark;
+                this.realBlur = blur;
+                this.contentBottomPx = botPx;
+                invalidateSelf();
+            }
+        }
+
+        int getCardBottomPx() {
+            return contentBottomPx;
+        }
+
+        @Override
+        public void draw(Canvas canvas) {
+            Rect b = getBounds();
+            int w = b.width();
+            int h = b.height();
+            if (w <= 0 || h <= 0) return;
+            int cardBot = (host instanceof ViewGroup)
+                    ? computeOmniboxDropdownContentBottom((ViewGroup) host) : contentBottomPx;
+            if (cardBot <= dp(ctx, 12)) return;
+            contentBottomPx = Math.min(h, cardBot);
+            float rad = dpF(ctx, 22f);
+            cardRf.set(0f, 0f, w, contentBottomPx);
+
+            fillPaint.setColor(isDark
+                    ? (realBlur ? 0xB81E1E22 : 0xEB1C1C20)
+                    : (realBlur ? 0xCEFFFFFF : 0xF2FFFFFF));
+            canvas.drawRoundRect(cardRf, rad, rad, fillPaint);
+
+            if (contentBottomPx != cachedH || isDark != cachedDark) {
+                cachedH = contentBottomPx;
+                cachedDark = isDark;
+                cachedSheen = new LinearGradient(
+                        0f, 0f, 0f, contentBottomPx,
+                        isDark
+                                ? new int[]{0x14FFFFFF, 0x00000000, 0x06FFFFFF}
+                                : new int[]{0x28FFFFFF, 0x00FFFFFF, 0x10FFFFFF},
+                        new float[]{0f, 0.35f, 1f},
+                        Shader.TileMode.CLAMP);
+            }
+            sheenPaint.setShader(cachedSheen);
+            canvas.drawRoundRect(cardRf, rad, rad, sheenPaint);
+
+            float hair = Math.max(1f, dpF(ctx, 0.7f));
+            cardRf.inset(hair * 0.5f, hair * 0.5f);
+            rimPaint.setStrokeWidth(hair);
+            rimPaint.setColor(isDark ? 0x28FFFFFF : 0x1A000000);
+            canvas.drawRoundRect(cardRf, rad - hair * 0.5f, rad - hair * 0.5f, rimPaint);
+        }
+
+        @Override public void setAlpha(int alpha) {}
+        @Override public void setColorFilter(ColorFilter colorFilter) {}
+        @Override public int getOpacity() { return PixelFormat.TRANSLUCENT; }
+    }
+
+    private static void styleOmniboxSearchScreen(Activity activity, View root, boolean isDark, boolean focused, boolean realBlur) {
         if (activity == null || root == null) return;
-        View suggCont = root.findViewById(ID_OMNIBOX_SUGGESTIONS_CONTAINER);
-        View suggDrop = root.findViewById(ID_OMNIBOX_SUGGESTIONS_DROPDOWN);
+        final View suggCont = root.findViewById(ID_OMNIBOX_SUGGESTIONS_CONTAINER);
+        final View suggDrop = root.findViewById(ID_OMNIBOX_SUGGESTIONS_DROPDOWN);
         if (suggCont == null && suggDrop == null) return;
 
         boolean visible = focused
@@ -4546,30 +4728,141 @@ public final class CouiBrowserUiEnhancer {
                 || (suggDrop != null && suggDrop.getVisibility() == View.VISIBLE);
         if (!visible) return;
 
-        int canvasCol = isDark ? 0xFF000000 : 0xFFF0F1F3;
-        int cardCol = isDark ? 0xFF1C1C1E : 0xFFFFFFFF;
+        // Keep underlying page clearly visible behind subtle dim (ZERO solid canvas background!)
+        int scrimCol = isDark ? 0x62000000 : 0x1E000000;
         int titleCol = isDark ? 0xF2FFFFFF : 0xFF191919;
-        int subCol = isDark ? 0x8CFFFFFF : 0xFF6E7177;
+        int subCol = isDark ? 0x99FFFFFF : 0xFF686D74;
 
         if (suggCont != null) {
             if (suggCont.getBackgroundTintList() != null) suggCont.setBackgroundTintList(null);
             Drawable bg = suggCont.getBackground();
-            if (!(bg instanceof ColorDrawable) || ((ColorDrawable) bg).getColor() != canvasCol) {
-                suggCont.setBackgroundColor(canvasCol);
+            if (!(bg instanceof ColorDrawable) || ((ColorDrawable) bg).getColor() != scrimCol) {
+                suggCont.setBackgroundColor(scrimCol);
+            }
+            int padH = dp(activity, 16);
+            int padT = dp(activity, 2);
+            int padB = dp(activity, 12);
+            if (suggCont.getPaddingLeft() != padH || suggCont.getPaddingTop() != padT
+                    || suggCont.getPaddingRight() != padH || suggCont.getPaddingBottom() != padB) {
+                suggCont.setPadding(padH, padT, padH, padB);
             }
             if (suggCont instanceof ViewGroup) {
-                neutralizeSearchTree((ViewGroup) suggCont, activity, isDark, canvasCol, cardCol, titleCol, subCol, 0);
+                ((ViewGroup) suggCont).setClipToPadding(false);
+                ((ViewGroup) suggCont).setClipChildren(false);
+            }
+            if (!OMNIBOX_SCRIM_TAG.equals(suggCont.getTag())) {
+                suggCont.setTag(OMNIBOX_SCRIM_TAG);
+                final int slop = ViewConfiguration.get(activity).getScaledTouchSlop();
+                final float[] downXY = new float[2];
+                final boolean[] trackDismiss = {false};
+                suggCont.setOnTouchListener(new View.OnTouchListener() {
+                    @Override
+                    public boolean onTouch(View v, MotionEvent ev) {
+                        int act = ev.getActionMasked();
+                        if (act == MotionEvent.ACTION_DOWN) {
+                            downXY[0] = ev.getX();
+                            downXY[1] = ev.getY();
+                            boolean hitCard = false;
+                            if (suggDrop instanceof ViewGroup && suggDrop.getVisibility() == View.VISIBLE) {
+                                int cardBot = computeOmniboxDropdownContentBottom((ViewGroup) suggDrop);
+                                float x = ev.getX();
+                                float y = ev.getY();
+                                if (cardBot > 0 && x >= suggDrop.getLeft() && x <= suggDrop.getRight()
+                                        && y >= suggDrop.getTop() && y <= suggDrop.getTop() + cardBot) {
+                                    hitCard = true;
+                                }
+                            }
+                            trackDismiss[0] = !hitCard;
+                            return !hitCard;
+                        } else if (act == MotionEvent.ACTION_UP && trackDismiss[0]) {
+                            trackDismiss[0] = false;
+                            if (Math.hypot(ev.getX() - downXY[0], ev.getY() - downXY[1]) <= slop * 1.5f) {
+                                dismissOmniboxFocus(activity, root);
+                            }
+                            return true;
+                        } else if (act == MotionEvent.ACTION_CANCEL) {
+                            trackDismiss[0] = false;
+                        }
+                        return trackDismiss[0];
+                    }
+                });
             }
         }
-        if (suggDrop != null) {
-            if (suggDrop.getBackgroundTintList() != null) suggDrop.setBackgroundTintList(null);
-            Drawable bg = suggDrop.getBackground();
-            if (!(bg instanceof ColorDrawable) || ((ColorDrawable) bg).getColor() != canvasCol) {
-                suggDrop.setBackgroundColor(canvasCol);
+        if (suggDrop instanceof ViewGroup) {
+            final ViewGroup dropVg = (ViewGroup) suggDrop;
+            if (dropVg.getBackgroundTintList() != null) dropVg.setBackgroundTintList(null);
+            dropVg.setElevation(0f);
+            int dropPadV = dp(activity, 4);
+            if (dropVg.getPaddingLeft() != 0 || dropVg.getPaddingRight() != 0
+                    || dropVg.getPaddingTop() != dropPadV || dropVg.getPaddingBottom() != dropPadV) {
+                dropVg.setPadding(0, dropPadV, 0, dropPadV);
             }
-            if (suggDrop instanceof ViewGroup) {
-                neutralizeSearchTree((ViewGroup) suggDrop, activity, isDark, canvasCol, cardCol, titleCol, subCol, 0);
+            int botPx = computeOmniboxDropdownContentBottom(dropVg);
+            Drawable curBg = dropVg.getBackground();
+            if (curBg instanceof CouiOmniboxGlassCardDrawable) {
+                ((CouiOmniboxGlassCardDrawable) curBg).updateState(isDark, realBlur, botPx);
+            } else {
+                dropVg.setBackground(new CouiOmniboxGlassCardDrawable(activity, dropVg, isDark, realBlur));
             }
+            if (!OMNIBOX_CARD_TAG.equals(dropVg.getTag())) {
+                dropVg.setTag(OMNIBOX_CARD_TAG);
+                final float radPx = dpF(activity, 22f);
+                dropVg.setOutlineProvider(new ViewOutlineProvider() {
+                    @Override
+                    public void getOutline(View view, Outline outline) {
+                        int vw = view.getWidth();
+                        int cb = (view instanceof ViewGroup)
+                                ? computeOmniboxDropdownContentBottom((ViewGroup) view) : view.getHeight();
+                        if (vw > 0 && cb > 0) {
+                            outline.setRoundRect(0, 0, vw, cb, radPx);
+                            outline.setAlpha(0f);
+                        }
+                    }
+                });
+                dropVg.setClipToOutline(true);
+                dropVg.addOnLayoutChangeListener(new View.OnLayoutChangeListener() {
+                    @Override
+                    public void onLayoutChange(View v, int l, int t, int r, int b,
+                            int ol, int ot, int orr, int ob) {
+                        v.invalidate();
+                        v.invalidateOutline();
+                        CouiLiquidGlassNavBar nav = resolveActiveNavBar(v);
+                        if (nav != null && nav.blurController != null) {
+                            nav.blurController.update();
+                        }
+                    }
+                });
+                final int slop = ViewConfiguration.get(activity).getScaledTouchSlop();
+                final float[] downXY = new float[2];
+                final boolean[] downBelow = {false};
+                dropVg.setOnTouchListener(new View.OnTouchListener() {
+                    @Override
+                    public boolean onTouch(View v, MotionEvent ev) {
+                        int act = ev.getActionMasked();
+                        if (act == MotionEvent.ACTION_DOWN) {
+                            int cb = computeOmniboxDropdownContentBottom(dropVg);
+                            downBelow[0] = (cb <= 0 || ev.getY() > cb);
+                            if (downBelow[0]) {
+                                downXY[0] = ev.getX();
+                                downXY[1] = ev.getY();
+                                return true;
+                            }
+                            return false;
+                        } else if (act == MotionEvent.ACTION_UP && downBelow[0]) {
+                            downBelow[0] = false;
+                            if (Math.hypot(ev.getX() - downXY[0], ev.getY() - downXY[1]) <= slop * 1.5f) {
+                                dismissOmniboxFocus(activity, root);
+                            }
+                            return true;
+                        } else if (act == MotionEvent.ACTION_CANCEL) {
+                            downBelow[0] = false;
+                        }
+                        return downBelow[0];
+                    }
+                });
+            }
+            dropVg.invalidateOutline();
+            neutralizeSearchTree(dropVg, activity, isDark, Color.TRANSPARENT, Color.TRANSPARENT, titleCol, subCol, 0);
         }
     }
 
@@ -4591,26 +4884,36 @@ public final class CouiBrowserUiEnhancer {
             View c = vg.getChildAt(i);
             if (c == null || c.getVisibility() == View.GONE) continue;
 
-            // Neutralize any Monet-tinted backgroundTintList
-            ColorStateList bgTint = c.getBackgroundTintList();
-            if (bgTint != null) {
-                int def = bgTint.getDefaultColor();
-                if (isMonetChromaticColor(def)) {
-                    c.setBackgroundTintList(ColorStateList.valueOf(cardCol));
-                }
+            if (c.getBackgroundTintList() != null) {
+                c.setBackgroundTintList(null);
             }
-
+            // Strip opaque row/card/header backgrounds inside the floating COUI glass suggestions card
+            // while preserving clean 12dp pill touch feedback on clickable rows.
             Drawable bg = c.getBackground();
-            if (bg instanceof ColorDrawable) {
-                int col = ((ColorDrawable) bg).getColor();
-                if (isMonetChromaticColor(col)) {
-                    c.setBackgroundColor(depth <= 1 ? canvasCol : cardCol);
+            if (depth == 0) {
+                if (c.isClickable() || c.hasOnClickListeners()) {
+                    if (!(bg instanceof RippleDrawable)) {
+                        GradientDrawable mask = new GradientDrawable();
+                        mask.setShape(GradientDrawable.RECTANGLE);
+                        mask.setCornerRadius(dpF(ctx, 14f));
+                        mask.setColor(0xFFFFFFFF);
+                        c.setBackground(new RippleDrawable(
+                                ColorStateList.valueOf(isDark ? 0x20FFFFFF : 0x12000000), null, mask));
+                    }
+                } else if (bg != null) {
+                    c.setBackground(null);
                 }
-            } else if (bg instanceof GradientDrawable) {
-                ColorStateList gdCol = (Build.VERSION.SDK_INT >= 24) ? ((GradientDrawable) bg).getColor() : null;
-                if (gdCol != null && isMonetChromaticColor(gdCol.getDefaultColor())) {
-                    GradientDrawable copy = (GradientDrawable) bg.mutate();
-                    copy.setColor(depth <= 2 ? cardCol : (isDark ? 0xFF2C2C2E : 0xFFEAECEF));
+            } else if (bg instanceof ColorDrawable || bg instanceof GradientDrawable) {
+                if (bg instanceof ColorDrawable && ((ColorDrawable) bg).getColor() != Color.TRANSPARENT) {
+                    c.setBackground(null);
+                } else if (bg instanceof GradientDrawable) {
+                    ColorStateList gdCol = (Build.VERSION.SDK_INT >= 24) ? ((GradientDrawable) bg).getColor() : null;
+                    if (gdCol != null) {
+                        int def = gdCol.getDefaultColor();
+                        if (isMonetChromaticColor(def) || Color.alpha(def) >= 200) {
+                            c.setBackground(null);
+                        }
+                    }
                 }
             } else if (bg instanceof RippleDrawable) {
                 RippleDrawable rd = (RippleDrawable) bg;
@@ -4619,11 +4922,12 @@ public final class CouiBrowserUiEnhancer {
                     Drawable ld = rd.getDrawable(li);
                     if (ld instanceof GradientDrawable && Build.VERSION.SDK_INT >= 24) {
                         ColorStateList lcol = ((GradientDrawable) ld).getColor();
-                        if (lcol != null && isMonetChromaticColor(lcol.getDefaultColor())) {
-                            ((GradientDrawable) ld.mutate()).setColor(cardCol);
+                        if (lcol != null && (isMonetChromaticColor(lcol.getDefaultColor())
+                                || Color.alpha(lcol.getDefaultColor()) >= 200)) {
+                            ((GradientDrawable) ld.mutate()).setColor(Color.TRANSPARENT);
                         }
-                    } else if (ld instanceof ColorDrawable && isMonetChromaticColor(((ColorDrawable) ld).getColor())) {
-                        ((ColorDrawable) ld.mutate()).setColor(cardCol);
+                    } else if (ld instanceof ColorDrawable) {
+                        ((ColorDrawable) ld.mutate()).setColor(Color.TRANSPARENT);
                     }
                 }
             }
@@ -4631,13 +4935,21 @@ public final class CouiBrowserUiEnhancer {
             if (c instanceof TextView) {
                 TextView tv = (TextView) c;
                 int tc = tv.getCurrentTextColor();
-                if (isMonetChromaticColor(tc)) {
-                    tv.setTextColor(titleCol);
+                boolean isSub = (tv.getTextSize() <= dpF(ctx, 13.5f));
+                Typeface wantTf = getCouiSansTypeface(!isSub);
+                if (tv.getTypeface() != wantTf) {
+                    tv.setTypeface(wantTf);
+                }
+                int targetCol = isSub ? subCol : titleCol;
+                if (isMonetChromaticColor(tc) || (isDark && Color.red(tc) < 120)
+                        || (!isDark && Color.red(tc) > 210)) {
+                    tv.setTextColor(targetCol);
                 }
             } else if (c instanceof ImageView) {
                 ImageView iv = (ImageView) c;
                 ColorStateList it = iv.getImageTintList();
-                if (it != null && isMonetChromaticColor(it.getDefaultColor())) {
+                if (it != null && (isMonetChromaticColor(it.getDefaultColor())
+                        || (isDark && Color.red(it.getDefaultColor()) < 100))) {
                     iv.setImageTintList(ColorStateList.valueOf(subCol));
                 }
             }
@@ -4877,20 +5189,31 @@ public final class CouiBrowserUiEnhancer {
         private final RectF shadowRect = new RectF();
         private final Path pillClip = new Path();
         private boolean pillVisible = false;
+        private boolean focusedMode = false;
+        private int focusedScrimStopY = -1;
         private int cachedW = -1, cachedH = -1;
         private boolean cachedDark = false;
+        private boolean cachedRealBlur = false;
 
-        CouiTopHeaderGlassDrawable(Context ctx, boolean isDark, boolean realBlur) {
+        CouiTopHeaderGlassDrawable(Context ctx, boolean isDark, boolean realBlur, boolean focused) {
             this.ctx = ctx;
             this.isDark = isDark;
             this.realBlur = realBlur;
-
+            this.focusedMode = focused;
         }
 
-        void updateState(boolean dark, boolean blur) {
-            if (this.isDark != dark || this.realBlur != blur) {
+        void setFocusedScrimStopY(int stopY) {
+            if (this.focusedScrimStopY != stopY) {
+                this.focusedScrimStopY = stopY;
+                invalidateSelf();
+            }
+        }
+
+        void updateState(boolean dark, boolean blur, boolean focused) {
+            if (this.isDark != dark || this.realBlur != blur || this.focusedMode != focused) {
                 this.isDark = dark;
                 this.realBlur = blur;
+                this.focusedMode = focused;
                 invalidateSelf();
             }
         }
@@ -4955,46 +5278,48 @@ public final class CouiBrowserUiEnhancer {
                 return;
             }
 
-            // Luminous frost over the 16dp hardware blur (same tint across status bar + header: no seam).
-            if (realBlur) {
-                fillPaint.setColor(isDark ? 0xA6101012 : 0xB8ECEDF0);
+            if (focusedMode) {
+                // Focused omnibox mode: ZERO header slab and ZERO double-scrim overlap — stop strictly at
+                // omnibox_suggestions_container top so backdrop dim merges seamlessly into the full screen.
+                int stopY = (focusedScrimStopY >= 0) ? Math.min(b.bottom, focusedScrimStopY) : b.bottom;
+                if (stopY > b.top) {
+                    fillPaint.setColor(isDark ? 0x62000000 : 0x1E000000);
+                    canvas.drawRect(b.left, b.top, b.right, stopY, fillPaint);
+                }
             } else {
-                fillPaint.setColor(isDark ? 0xF2141416 : 0xF5F5F7FA);
+                // Normal mode: ColorOS 17 progressive translucent gradient (0% at bottom apron -> ~32% Light /
+                // ~60% Dark at status bar top), zero solid background fill, zero bottom border seam!
+                if (w != cachedW || h != cachedH || isDark != cachedDark || realBlur != cachedRealBlur) {
+                    cachedW = w;
+                    cachedH = h;
+                    cachedDark = isDark;
+                    cachedRealBlur = realBlur;
+                    sheenPaint.setShader(new LinearGradient(
+                            0f, b.top, 0f, b.bottom,
+                            isDark
+                                    ? new int[]{0x9909090B, 0x6B09090B, 0x2B09090B, 0x0C09090B, 0x0009090B}
+                                    : (realBlur
+                                        ? new int[]{0x52F6F7F8, 0x3DF6F7F8, 0x1DF6F7F8, 0x08F6F7F8, 0x00F6F7F8}
+                                        : new int[]{0xCCF2F3F5, 0x99F2F3F5, 0x52F2F3F5, 0x14F2F3F5, 0x00F2F3F5}),
+                            new float[]{0.00f, 0.42f, 0.76f, 0.90f, 1.00f},
+                            Shader.TileMode.CLAMP
+                    ));
+                }
+                canvas.drawRect(b, sheenPaint);
             }
-            canvas.drawRect(b, fillPaint);
-
-            if (w != cachedW || h != cachedH || isDark != cachedDark) {
-                cachedW = w;
-                cachedH = h;
-                cachedDark = isDark;
-                sheenPaint.setShader(new LinearGradient(
-                        0f, b.top, 0f, b.bottom,
-                        isDark
-                                ? new int[]{0x26121214, 0x0A121214, 0x00000000}
-                                : new int[]{0x33FFFFFF, 0x00FFFFFF, 0x0E1A2030},
-                        new float[]{0f, 0.42f, 1f},
-                        Shader.TileMode.CLAMP
-                ));
-            }
-            canvas.drawRect(b, sheenPaint);
 
             // Soft diffuse ambient drop shadow under the floating search capsule (outside the glass only).
-            if (pillVisible && pillAlpha > 0.01f && !pill.isEmpty()) {
+            if (!focusedMode && pillVisible && pillAlpha > 0.01f && !pill.isEmpty()) {
                 android.graphics.Bitmap bmp = shadowBitmap(ctx, pill.width(), pill.height());
                 if (bmp != null) {
                     int save = canvas.save();
                     canvas.clipOutPath(pillClip);
                     shadowPaint.setColor(isDark ? 0xB3000000 : 0xFF1E2836);
-                    shadowPaint.setAlpha(Math.round((isDark ? 0x80 : 0x18) * pillAlpha));
-                    canvas.drawBitmap(bmp, pill.left - sShadowPad, pill.top - sShadowPad + dpF(ctx, 3.5f), shadowPaint);
+                    shadowPaint.setAlpha(Math.round((isDark ? 0x66 : 0x14) * pillAlpha));
+                    canvas.drawBitmap(bmp, pill.left - sShadowPad, pill.top - sShadowPad + dpF(ctx, 3.0f), shadowPaint);
                     canvas.restoreToCount(save);
                 }
             }
-
-            // Delicate bottom frosted glass divider hairline (0.5dp)
-            float stroke = Math.max(1f, dpF(ctx, 0.5f));
-            linePaint.setColor(isDark ? 0x14FFFFFF : 0x0C000000);
-            canvas.drawRect(b.left, b.bottom - stroke, b.right, b.bottom, linePaint);
         }
 
         @Override public void setAlpha(int alpha) {}
@@ -5019,6 +5344,7 @@ public final class CouiBrowserUiEnhancer {
         private LinearGradient cachedRim;
         private int cachedW = -1, cachedH = -1;
         private boolean cachedDark = false;
+        private boolean cachedRealBlur = false;
 
         private float contentAlpha = 1f;
 
@@ -5062,7 +5388,7 @@ public final class CouiBrowserUiEnhancer {
             final float ca = contentAlpha;
 
             if (realBlur) {
-                fillPaint.setColor(scaleAlpha(isDark ? 0x8C2C2C31 : 0xE0FFFFFF, ca));
+                fillPaint.setColor(scaleAlpha(isDark ? 0x94242428 : 0xB8FFFFFF, ca));
                 canvas.drawRoundRect(rf, r, r, fillPaint);
 
                 if (w != cachedW || h != cachedH || isDark != cachedDark) {
@@ -8863,12 +9189,16 @@ public final class CouiBrowserUiEnhancer {
         static final int SLOT_ADDRESS_BAR = 4;
         static final int SLOT_EXTENSION = 5;
         static final int SLOT_CONTEXT_MENU = 6;
-        private static final int SLOT_COUNT = 7;
+        static final int SLOT_LOCATION_CAPSULE = 7;
+        static final int SLOT_OMNIBOX_BACKDROP = 8;
+        static final int SLOT_OMNIBOX_CARD = 9;
+        private static final int SLOT_COUNT = 10;
 
         private static volatile boolean sHiddenApiInit = false;
         private static Method M_SET_EFFECT_LAYER;
         private static Method M_SET_BLUR_RADIUS;
         private static Method M_SET_BLUR_RADIUS_PARAMS;
+        private static Method M_SET_BLUR_REGIONS;
         private static Method M_SET_COLOR_TRANSFORM;
         private static Method M_SET_CORNER_RADIUS;
         private static Method M_SET_CORNER_RADIUS_EXT;
@@ -8936,6 +9266,7 @@ public final class CouiBrowserUiEnhancer {
                 Method mEffect = null;
                 Method mBlur = null;
                 Method mBlurParams = null;
+                Method mBlurRegions = null;
                 Method mColorTx = null;
                 Method mCorner = null;
                 Method mCornerExt = null;
@@ -8956,6 +9287,11 @@ public final class CouiBrowserUiEnhancer {
                     mBlurParams = SurfaceControl.Transaction.class.getDeclaredMethod(
                             "setBackgroundBlurRadius", SurfaceControl.class, int.class, float[].class);
                     mBlurParams.setAccessible(true);
+                } catch (Throwable ignored) {}
+                try {
+                    mBlurRegions = SurfaceControl.Transaction.class.getDeclaredMethod(
+                            "setBlurRegions", SurfaceControl.class, float[][].class);
+                    mBlurRegions.setAccessible(true);
                 } catch (Throwable ignored) {}
                 try {
                     mColorTx = SurfaceControl.Transaction.class.getDeclaredMethod(
@@ -8979,6 +9315,7 @@ public final class CouiBrowserUiEnhancer {
                 M_SET_EFFECT_LAYER = mEffect;
                 M_SET_BLUR_RADIUS = mBlur;
                 M_SET_BLUR_RADIUS_PARAMS = mBlurParams;
+                M_SET_BLUR_REGIONS = mBlurRegions;
                 M_SET_COLOR_TRANSFORM = mColorTx;
                 M_SET_CORNER_RADIUS = mCorner;
                 M_SET_CORNER_RADIUS_EXT = mCornerExt;
@@ -8986,11 +9323,14 @@ public final class CouiBrowserUiEnhancer {
                 sHiddenApiInit = true;
                 Log.i(TAG, "SurfaceViewBlurController hiddenApi=" + HIDDEN_API_AVAILABLE
                         + " oplusBlurParam=" + (mBlurParams != null)
+                        + " blurRegions=" + (mBlurRegions != null)
                         + " cornerRadiusExt=" + (mCornerExt != null)
                         + " colorTransform=" + (mColorTx != null));
             }
             return HIDDEN_API_AVAILABLE;
         }
+
+        private static final int PROG_BANDS = 12;
 
         private static final class SlotLayer {
             final SurfaceControl parent;
@@ -8998,8 +9338,17 @@ public final class CouiBrowserUiEnhancer {
             final Rect crop = new Rect();
             float cornerRadius = -1f;
             int blurRadius = -1;
+            int rawTop = Integer.MIN_VALUE;
+            int rawBottom = Integer.MIN_VALUE;
             boolean darkApplied = false;
             boolean visible = false;
+            SurfaceControl[] progBands;
+            int[] progTop;
+            int[] progBot;
+            int[] progRad;
+            boolean[] progVis;
+            int progLeft = Integer.MIN_VALUE;
+            int progRight = Integer.MIN_VALUE;
 
             SlotLayer(SurfaceControl parent, SurfaceControl child) {
                 this.parent = parent;
@@ -9101,22 +9450,61 @@ public final class CouiBrowserUiEnhancer {
             outScale[1] = (sy > 0.01f) ? sy : 1f;
         }
 
-        private SurfaceControl createEffectLayer(SurfaceControl parent, int slot) throws Exception {
+        private SurfaceControl createNamedEffectLayer(SurfaceControl parent, String name) throws Exception {
             SurfaceControl.Builder b = new SurfaceControl.Builder()
-                    .setName("coui-glass-blur-" + slot)
+                    .setName(name)
                     .setParent(parent);
             M_SET_EFFECT_LAYER.invoke(b);
             return b.build();
         }
 
+        private SurfaceControl createEffectLayer(SurfaceControl parent, int slot) throws Exception {
+            return createNamedEffectLayer(parent, "coui-glass-blur-" + slot);
+        }
+
+        private void releaseSurfaceControlSafe(SurfaceControl sc) {
+            if (sc == null) return;
+            try {
+                new SurfaceControl.Transaction().reparent(sc, null).apply();
+            } catch (Throwable ignored) {}
+            try {
+                sc.release();
+            } catch (Throwable ignored) {}
+        }
+
         private void releaseSlotLayer(SlotLayer sl) {
             if (sl == null) return;
-            try {
-                new SurfaceControl.Transaction().reparent(sl.child, null).apply();
-            } catch (Throwable ignored) {}
-            try {
-                sl.child.release();
-            } catch (Throwable ignored) {}
+            releaseSurfaceControlSafe(sl.child);
+            if (sl.progBands != null) {
+                for (int i = 0; i < sl.progBands.length; i++) {
+                    releaseSurfaceControlSafe(sl.progBands[i]);
+                    sl.progBands[i] = null;
+                }
+            }
+        }
+
+        private SurfaceControl.Transaction hideSlotLayer(SlotLayer sl, SurfaceControl.Transaction tx) throws Exception {
+            if (sl == null) return tx;
+            if (sl.visible || sl.blurRadius != 0) {
+                if (tx == null) tx = new SurfaceControl.Transaction();
+                M_SET_BLUR_RADIUS.invoke(tx, sl.child, 0);
+                tx.setVisibility(sl.child, false);
+                sl.visible = false;
+                sl.blurRadius = 0;
+            }
+            if (sl.progBands != null) {
+                for (int i = 0; i < sl.progBands.length; i++) {
+                    SurfaceControl bsc = sl.progBands[i];
+                    if (bsc != null && (sl.progVis[i] || sl.progRad[i] != 0)) {
+                        if (tx == null) tx = new SurfaceControl.Transaction();
+                        M_SET_BLUR_RADIUS.invoke(tx, bsc, 0);
+                        tx.setVisibility(bsc, false);
+                        sl.progVis[i] = false;
+                        sl.progRad[i] = 0;
+                    }
+                }
+            }
+            return tx;
         }
 
         void releaseAll() {
@@ -9146,14 +9534,7 @@ public final class CouiBrowserUiEnhancer {
                 for (SlotLayer[] arr : surfaceLayers.values()) {
                     if (arr == null) continue;
                     for (int slot = 0; slot < SLOT_COUNT; slot++) {
-                        SlotLayer sl = arr[slot];
-                        if (sl != null && (sl.visible || sl.blurRadius != 0)) {
-                            if (hideTx == null) hideTx = new SurfaceControl.Transaction();
-                            M_SET_BLUR_RADIUS.invoke(hideTx, sl.child, 0);
-                            hideTx.setVisibility(sl.child, false);
-                            sl.visible = false;
-                            sl.blurRadius = 0;
-                        }
+                        hideTx = hideSlotLayer(arr[slot], hideTx);
                     }
                 }
                 if (hideTx != null) {
@@ -9234,14 +9615,7 @@ public final class CouiBrowserUiEnhancer {
                 SlotLayer[] arr = e.getValue();
                 if (arr != null) {
                     for (int slot = 0; slot < SLOT_COUNT; slot++) {
-                        SlotLayer sl = arr[slot];
-                        if (sl != null && (sl.visible || sl.blurRadius != 0)) {
-                            if (tx == null) tx = new SurfaceControl.Transaction();
-                            M_SET_BLUR_RADIUS.invoke(tx, sl.child, 0);
-                            tx.setVisibility(sl.child, false);
-                            sl.visible = false;
-                            sl.blurRadius = 0;
-                        }
+                        tx = hideSlotLayer(arr[slot], tx);
                     }
                 }
             }
@@ -9264,13 +9638,7 @@ public final class CouiBrowserUiEnhancer {
                             && target.getAlpha() > 0.05f
                             && target.getWidth() > 0 && target.getHeight() > 0);
                     if (!targetVisible) {
-                        if (sl != null && (sl.visible || sl.blurRadius != 0)) {
-                            if (tx == null) tx = new SurfaceControl.Transaction();
-                            M_SET_BLUR_RADIUS.invoke(tx, sl.child, 0);
-                            tx.setVisibility(sl.child, false);
-                            sl.visible = false;
-                            sl.blurRadius = 0;
-                        }
+                        tx = hideSlotLayer(sl, tx);
                         continue;
                     }
 
@@ -9278,12 +9646,29 @@ public final class CouiBrowserUiEnhancer {
                     computeScale(target, vScale);
                     float tw = target.getWidth() * vScale[0];
                     float th = target.getHeight() * vScale[1];
+                    if (slot == SLOT_OMNIBOX_CARD && target instanceof ViewGroup) {
+                        int cardBot = computeOmniboxDropdownContentBottom((ViewGroup) target);
+                        if (cardBot <= dp(activity, 12)) {
+                            if (sl != null && (sl.visible || sl.blurRadius != 0)) {
+                                if (tx == null) tx = new SurfaceControl.Transaction();
+                                M_SET_BLUR_RADIUS.invoke(tx, sl.child, 0);
+                                tx.setVisibility(sl.child, false);
+                                sl.visible = false;
+                                sl.blurRadius = 0;
+                            }
+                            continue;
+                        }
+                        th = Math.min(th, cardBot * vScale[1]);
+                    }
                     int left = Math.round((vLoc[0] - svLoc[0]) / svScale[0]);
                     int top = Math.round((vLoc[1] - svLoc[1]) / svScale[1]);
                     int right = Math.round((vLoc[0] + tw - svLoc[0]) / svScale[0]);
                     int bottom = Math.round((vLoc[1] + th - svLoc[1]) / svScale[1]);
+                    int rawTopPx = top;
+                    int rawBottomPx = bottom;
                     boolean isCapsuleSlot = (slot == SLOT_LEFT || slot == SLOT_CENTER
-                            || slot == SLOT_RIGHT || slot == SLOT_EXTENSION);
+                            || slot == SLOT_RIGHT || slot == SLOT_EXTENSION
+                            || slot == SLOT_LOCATION_CAPSULE);
                     // Inset circular/capsule slots by 2px inward so zero blur halo ever leaks past the 1px hairline border!
                     if (isCapsuleSlot && (right - left) > 8 && (bottom - top) > 8) {
                         left += 2;
@@ -9291,17 +9676,18 @@ public final class CouiBrowserUiEnhancer {
                         right -= 2;
                         bottom -= 2;
                     }
+                    if (slot == SLOT_ADDRESS_BAR || slot == SLOT_OMNIBOX_BACKDROP) {
+                        left = Math.max(0, left);
+                        top = Math.max(0, top);
+                        right = Math.min(primarySv.getWidth(), right);
+                        bottom = Math.min(primarySv.getHeight(), bottom);
+                    }
                     tmpCrop.set(left, top, right, bottom);
 
-                    boolean overlaps = tmpCrop.intersects(0, 0, primarySv.getWidth(), primarySv.getHeight());
+                    boolean overlaps = tmpCrop.width() > 0 && tmpCrop.height() > 0
+                            && tmpCrop.intersects(0, 0, primarySv.getWidth(), primarySv.getHeight());
                     if (!overlaps) {
-                        if (sl != null && (sl.visible || sl.blurRadius != 0)) {
-                            if (tx == null) tx = new SurfaceControl.Transaction();
-                            M_SET_BLUR_RADIUS.invoke(tx, sl.child, 0);
-                            tx.setVisibility(sl.child, false);
-                            sl.visible = false;
-                            sl.blurRadius = 0;
-                        }
+                        tx = hideSlotLayer(sl, tx);
                         continue;
                     }
 
@@ -9313,14 +9699,78 @@ public final class CouiBrowserUiEnhancer {
 
                     float scaledCorner;
                     if (slotCornerDp[slot] < 0f) {
-                        scaledCorner = 0f; // Full-bleed edge-to-edge header strip (ZERO corner leaks!)
+                        scaledCorner = 0f; // Full-bleed edge-to-edge strip (ZERO corner leaks!)
                     } else if (slotCornerDp[slot] > 0f) {
                         scaledCorner = (dpF(activity, slotCornerDp[slot]) * Math.min(vScale[0], vScale[1])) / svScale[1];
                     } else {
                         // Exact mathematical circle / full-capsule corner radius matched to inset tmpCrop
                         scaledCorner = Math.min(tmpCrop.width(), tmpCrop.height()) * 0.5f;
                     }
-                    int blurPx = dp(activity, slotBlurDp[slot] > 0 ? slotBlurDp[slot] : 22);
+                    int blurPx = dp(activity, slotBlurDp[slot] > 0 ? slotBlurDp[slot] : 14);
+
+                    if (slot == SLOT_ADDRESS_BAR) {
+                        // SurfaceFlinger EffectLayers ignore setBlurRegions when backgroundBlurRadius==0,
+                        // whereas 12 contiguous stepped EffectLayer bands using setBackgroundBlurRadius
+                        // render smooth 0% (bottom apron) -> ~50% (status bar) progressive blur at 120Hz!
+                        if (sl.visible || sl.blurRadius != 0) {
+                            if (tx == null) tx = new SurfaceControl.Transaction();
+                            M_SET_BLUR_RADIUS.invoke(tx, sl.child, 0);
+                            tx.setVisibility(sl.child, false);
+                            sl.visible = false;
+                            sl.blurRadius = 0;
+                        }
+                        if (sl.progBands == null) {
+                            sl.progBands = new SurfaceControl[PROG_BANDS];
+                            sl.progTop = new int[PROG_BANDS];
+                            sl.progBot = new int[PROG_BANDS];
+                            sl.progRad = new int[PROG_BANDS];
+                            sl.progVis = new boolean[PROG_BANDS];
+                        }
+                        int svH = primarySv.getHeight();
+                        float totalH = Math.max(1f, (float) (rawBottomPx - rawTopPx));
+                        boolean lrChanged = (sl.progLeft != left || sl.progRight != right);
+                        for (int bi = 0; bi < PROG_BANDS; bi++) {
+                            int bt = Math.max(0, rawTopPx + Math.round((totalH * bi) / PROG_BANDS));
+                            int bb = Math.min(svH, rawTopPx + Math.round((totalH * (bi + 1)) / PROG_BANDS));
+                            float t = 1f - ((bi + 0.5f) / PROG_BANDS);
+                            float ratio = (float) Math.pow(Math.max(0f, t), 1.15);
+                            int wantRad = (bb > bt && right > left) ? Math.max(2, Math.round(blurPx * ratio)) : 0;
+                            boolean wantVis = (wantRad > 0 && bb > bt && right > left);
+                            SurfaceControl bsc = sl.progBands[bi];
+                            if (!wantVis) {
+                                if (bsc != null && (sl.progVis[bi] || sl.progRad[bi] != 0)) {
+                                    if (tx == null) tx = new SurfaceControl.Transaction();
+                                    M_SET_BLUR_RADIUS.invoke(tx, bsc, 0);
+                                    tx.setVisibility(bsc, false);
+                                    sl.progVis[bi] = false;
+                                    sl.progRad[bi] = 0;
+                                }
+                                continue;
+                            }
+                            if (bsc == null) {
+                                bsc = createNamedEffectLayer(primaryParentSc, "coui-glass-blur-" + slot + "-b" + bi);
+                                sl.progBands[bi] = bsc;
+                            }
+                            if (!sl.progVis[bi] || lrChanged || sl.progTop[bi] != bt
+                                    || sl.progBot[bi] != bb || sl.progRad[bi] != wantRad) {
+                                if (tx == null) tx = new SurfaceControl.Transaction();
+                                tmpCrop.set(left, bt, right, bb);
+                                tx.setCrop(bsc, tmpCrop);
+                                tx.setLayer(bsc, 2 + slot);
+                                M_SET_CORNER_RADIUS.invoke(tx, bsc, 0f);
+                                M_SET_BLUR_RADIUS.invoke(tx, bsc, wantRad);
+                                tx.setVisibility(bsc, true);
+                                sl.progTop[bi] = bt;
+                                sl.progBot[bi] = bb;
+                                sl.progRad[bi] = wantRad;
+                                sl.progVis[bi] = true;
+                            }
+                        }
+                        sl.progLeft = left;
+                        sl.progRight = right;
+                        anyActive = true;
+                        continue;
+                    }
 
                     if (!sl.visible || !tmpCrop.equals(sl.crop)
                             || Math.abs(scaledCorner - sl.cornerRadius) > 0.5f
@@ -9328,7 +9778,8 @@ public final class CouiBrowserUiEnhancer {
                             || sl.darkApplied != darkMode) {
                         if (tx == null) tx = new SurfaceControl.Transaction();
                         tx.setCrop(sl.child, tmpCrop);
-                        tx.setLayer(sl.child, 2 + slot);
+                        int layerZ = (slot == SLOT_OMNIBOX_BACKDROP) ? 1 : (2 + slot);
+                        tx.setLayer(sl.child, layerZ);
                         // On ColorOS 17, standard setCornerRadius(sc, r) injects default smoothCornerWeight=1.7f
                         // (G2 squircle), protruding ~11px outside circular height/2f capsule corners!
                         // Use setCornerRadiusExt(sc, r, 0.0f) on circular/capsule slots so SurfaceFlinger clips
@@ -9338,37 +9789,44 @@ public final class CouiBrowserUiEnhancer {
                         } else {
                             M_SET_CORNER_RADIUS.invoke(tx, sl.child, scaledCorner);
                         }
-                        boolean appliedCustomized = false;
-                        // IMPORTANT (Sprint 17 §5.1): OplusBlurParams's smooth-corner Kawase shader caps large
-                        // circular corner radii into rounded-square bounds + paints mBlendColor across the corners,
-                        // causing visible square blur bleed around circular navmenu buttons! Use standard AOSP
-                        // 2-arg setBackgroundBlurRadius on capsule/circle slots so SurfaceFlinger clips strictly
-                        // to the exact mathematical height/2f circle with 0 px bleed!
-                        if (!isCapsuleSlot && M_SET_BLUR_RADIUS_PARAMS != null && !oplusParamsFailed && slot != SLOT_ADDRESS_BAR) {
-                            try {
-                                float[] bp = buildOplusBlurParam(darkMode, slot == SLOT_FLYOUT || slot == SLOT_CONTEXT_MENU);
-                                M_SET_BLUR_RADIUS_PARAMS.invoke(tx, sl.child, blurPx, bp);
-                                appliedCustomized = true;
-                            } catch (Throwable t) {
-                                oplusParamsFailed = true;
-                                Log.w(TAG, "OplusBlurParam surface blur fallback", t);
+                        {
+                            boolean appliedCustomized = false;
+                            // IMPORTANT (Sprint 17 §5.1): OplusBlurParams's smooth-corner Kawase shader caps large
+                            // circular corner radii into rounded-square bounds + paints mBlendColor across the corners,
+                            // causing visible square blur bleed around circular navmenu buttons! Use standard AOSP
+                            // 2-arg setBackgroundBlurRadius on capsule/circle slots so SurfaceFlinger clips strictly
+                            // to the exact mathematical height/2f circle with 0 px bleed!
+                            if (!isCapsuleSlot && M_SET_BLUR_RADIUS_PARAMS != null && !oplusParamsFailed
+                                    && slot != SLOT_OMNIBOX_BACKDROP) {
+                                try {
+                                    float[] bp = buildOplusBlurParam(darkMode,
+                                            slot == SLOT_FLYOUT || slot == SLOT_CONTEXT_MENU || slot == SLOT_OMNIBOX_CARD);
+                                    M_SET_BLUR_RADIUS_PARAMS.invoke(tx, sl.child, blurPx, bp);
+                                    appliedCustomized = true;
+                                } catch (Throwable t) {
+                                    oplusParamsFailed = true;
+                                    Log.w(TAG, "OplusBlurParam surface blur fallback", t);
+                                }
                             }
-                        }
-                        if (!appliedCustomized) {
-                            M_SET_BLUR_RADIUS.invoke(tx, sl.child, blurPx);
-                        }
-                        if (!isCapsuleSlot && M_SET_COLOR_TRANSFORM != null && !colorTxFailed && slot != SLOT_ADDRESS_BAR) {
-                            try {
-                                M_SET_COLOR_TRANSFORM.invoke(tx, sl.child,
-                                        darkMode ? VIBRANT_DARK_MATRIX : VIBRANT_LIGHT_MATRIX,
-                                        darkMode ? VIBRANT_DARK_OFFSET : VIBRANT_LIGHT_OFFSET);
-                            } catch (Throwable t) {
-                                colorTxFailed = true;
-                                Log.w(TAG, "SurfaceControl.setColorTransform fallback", t);
+                            if (!appliedCustomized) {
+                                M_SET_BLUR_RADIUS.invoke(tx, sl.child, blurPx);
+                            }
+                            if (!isCapsuleSlot && M_SET_COLOR_TRANSFORM != null && !colorTxFailed
+                                    && slot != SLOT_OMNIBOX_BACKDROP) {
+                                try {
+                                    M_SET_COLOR_TRANSFORM.invoke(tx, sl.child,
+                                            darkMode ? VIBRANT_DARK_MATRIX : VIBRANT_LIGHT_MATRIX,
+                                            darkMode ? VIBRANT_DARK_OFFSET : VIBRANT_LIGHT_OFFSET);
+                                } catch (Throwable t) {
+                                    colorTxFailed = true;
+                                    Log.w(TAG, "SurfaceControl.setColorTransform fallback", t);
+                                }
                             }
                         }
                         tx.setVisibility(sl.child, true);
                         sl.crop.set(tmpCrop);
+                        sl.rawTop = rawTopPx;
+                        sl.rawBottom = rawBottomPx;
                         sl.cornerRadius = scaledCorner;
                         sl.blurRadius = blurPx;
                         sl.darkApplied = darkMode;
@@ -10052,12 +10510,12 @@ public final class CouiBrowserUiEnhancer {
 
         // Synchronized Scroll Auto-Hide (Top Address Bar + Bottom Floating Navigation Pill):
         // - Dual-signal: Window.Callback touch vertical drag + Chromium BrowserControlsManager offset
-        // - Lower cumulative downward scroll trigger threshold (~26dp) so moderate reading scrolls reliably hide BOTH bars
+        // - Lower cumulative downward scroll trigger threshold (~46dp) so subtle scrolling shows progressive blur and reading scrolls hide BOTH bars
         // - Upward micro-jitter hysteresis deadzone (~12dp) so lifting a thumb NEVER cancels hiding
         // - Immune to Chromium's post-finger-up snap-back animation bouncing rawTopOffsetPx back to 0!
-        private static final float HIDE_SCROLL_THRESHOLD_DP = 26f;
+        private static final float HIDE_SCROLL_THRESHOLD_DP = 46f;
         private static final float UP_JITTER_DEADZONE_DP = 12f;
-        private static final float REVEAL_SCROLL_THRESHOLD_DP = 28f;
+        private static final float REVEAL_SCROLL_THRESHOLD_DP = 36f;
 
         private boolean barsHiddenByScroll = false;
         private int lastRawControlsOffset = 0;
@@ -10884,7 +11342,6 @@ public final class CouiBrowserUiEnhancer {
                     if (cachedControlContainer == null || !cachedControlContainer.isAttachedToWindow()) {
                         cachedControlContainer = decor.findViewById(ID_CONTROL_CONTAINER);
                         if (cachedControlContainer != null) {
-                            blurController.setSlot(SurfaceViewBlurController.SLOT_ADDRESS_BAR, cachedControlContainer, -1f, 16);
                             stateChanged = true;
                         }
                     }
@@ -11214,6 +11671,28 @@ public final class CouiBrowserUiEnhancer {
                     }
                     blurController.setDarkMode(isDark);
                     blurController.setBlurSuppressed(suppressBlur);
+
+                    // Synchronize progressive top header vs floating omnibox glass blur slots
+                    if (!suppressBlur && !nowInTabSwitcher && !isFullscreen) {
+                        if (urlFocused) {
+                            blurController.setSlot(SurfaceViewBlurController.SLOT_ADDRESS_BAR, null, -1f, 0);
+                            View locV = decor.findViewById(ID_LOCATION_BAR);
+                            blurController.setSlot(SurfaceViewBlurController.SLOT_LOCATION_CAPSULE, locV, 0f, 15);
+                            blurController.setSlot(SurfaceViewBlurController.SLOT_OMNIBOX_BACKDROP, decor, -1f, 4);
+                            View dropV = decor.findViewById(ID_OMNIBOX_SUGGESTIONS_DROPDOWN);
+                            blurController.setSlot(SurfaceViewBlurController.SLOT_OMNIBOX_CARD, dropV, 22f, 15);
+                        } else {
+                            blurController.setSlot(SurfaceViewBlurController.SLOT_ADDRESS_BAR, cachedControlContainer, -1f, 13);
+                            blurController.setSlot(SurfaceViewBlurController.SLOT_LOCATION_CAPSULE, null, 0f, 0);
+                            blurController.setSlot(SurfaceViewBlurController.SLOT_OMNIBOX_BACKDROP, null, -1f, 0);
+                            blurController.setSlot(SurfaceViewBlurController.SLOT_OMNIBOX_CARD, null, 0f, 0);
+                        }
+                    } else {
+                        blurController.setSlot(SurfaceViewBlurController.SLOT_ADDRESS_BAR, null, -1f, 0);
+                        blurController.setSlot(SurfaceViewBlurController.SLOT_LOCATION_CAPSULE, null, 0f, 0);
+                        blurController.setSlot(SurfaceViewBlurController.SLOT_OMNIBOX_BACKDROP, null, -1f, 0);
+                        blurController.setSlot(SurfaceViewBlurController.SLOT_OMNIBOX_CARD, null, 0f, 0);
+                    }
 
                     if (barsHiddenByScroll && shouldForceShowBars(decor)) {
                         setBarsHiddenByScroll(false);
