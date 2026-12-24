@@ -10,12 +10,13 @@
             <ImageView android:id="@android:id/icon1" android:layout_width="7dp" android:layout_height="7dp"
                 android:layout_marginEnd="5dp" android:importantForAccessibility="no" />
             <TextView android:id="@android:id/title" android:layout_width="wrap_content"
-                android:layout_height="wrap_content" android:singleLine="true" android:textColor="#99ffffff"
-                android:textSize="13dp" />
+                android:layout_height="wrap_content" android:singleLine="true" android:textColor="#8cffffff"
+                android:textSize="12sp" android:fontFamily="sans-serif" />
         </LinearLayout>
         <TextView android:id="@android:id/text1" android:layout_width="wrap_content" android:layout_height="wrap_content"
             android:layout_marginTop="4dp" android:singleLine="true" android:ellipsize="end" android:textColor="#ffffffff"
-            android:textSize="20dp" android:fontFamily="sans-serif-medium" />
+            android:textSize="26sp" android:fontFamily="sans-serif-condensed" android:textFontWeight="600"
+            android:fallbackLineSpacing="false" />
     </LinearLayout>
     <ImageView android:id="@android:id/button1" android:layout_width="44dp" android:layout_height="44dp"
         android:layout_marginStart="8dp" />

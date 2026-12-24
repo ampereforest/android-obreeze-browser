@@ -10,7 +10,13 @@ import android.graphics.Canvas;
 import android.graphics.Paint;
 import android.graphics.Path;
 import android.graphics.RectF;
+import android.graphics.Typeface;
+import android.os.Parcel;
 import android.os.Parcelable;
+import android.text.SpannableString;
+import android.text.Spanned;
+import android.text.style.TextAppearanceSpan;
+import android.text.style.TypefaceSpan;
 import android.util.Log;
 import android.util.LruCache;
 import android.widget.RemoteViews;
@@ -74,15 +80,46 @@ public final class ObreezeDownloadCapsule {
         // The names in Chromium's resource table are obfuscated; getIdentifier() also takes the number as text.
         String icon = String.valueOf(paused ? DRAWABLE_STILL : DRAWABLE_BLINK);
         type.getMethod("setIcon", String.class, String.class).invoke(capsule, icon, icon);
-        if (!progress.isEmpty()) type.getMethod("setMainText", CharSequence.class).invoke(capsule, progress);
+        if (!progress.isEmpty()) type.getMethod("setMainText", CharSequence.class).invoke(capsule, condensed(progress));
         type.getMethod("setCustomBrandColor", int.class).invoke(capsule, accent);
         return (Parcelable) capsule;
+    }
+
+    /** The font of the screen recorder's timer in the collapsed capsule: Honor's condensed family, weight 500. */
+    private static CharSequence condensed(String text) {
+        SpannableString styled = new SpannableString(text);
+        styled.setSpan(condensedSpan("sans-serif-condensed", 500), 0, text.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        return styled;
+    }
+
+    /**
+     * SystemUI only gets what a span writes to its parcel, and no public constructor takes a weight, so the weight is
+     * put into the parcel, where it follows the family and six numbers. Another layout is noticed and leaves weight 400.
+     */
+    private static Object condensedSpan(String family, int weight) {
+        Parcel parcel = Parcel.obtain();
+        try {
+            parcel.writeString(family);
+            int weightPosition = parcel.dataPosition() + 6 * Integer.BYTES;
+            parcel.setDataPosition(0);
+            new TextAppearanceSpan(family, Typeface.NORMAL, -1, null, null).writeToParcel(parcel, 0);
+            parcel.setDataPosition(weightPosition);
+            parcel.writeInt(weight);
+            parcel.setDataPosition(0);
+            TextAppearanceSpan span = new TextAppearanceSpan(parcel);
+            if (span.getTextFontWeight() == weight && family.equals(span.getFamily())) return span;
+        } catch (RuntimeException e) {
+            Log.w(TAG, "weight " + weight + " not possible", e);
+        } finally {
+            parcel.recycle();
+        }
+        return new TypefaceSpan(family);
     }
 
     private static RemoteViews card(Context context, Notification notification, boolean paused, String progress, int accent) {
         RemoteViews card = new RemoteViews(context.getPackageName(), LAYOUT_CARD);
         card.setImageViewBitmap(android.R.id.icon1, dot(context, accent));
-        card.setTextViewText(android.R.id.title, "obreeze browser");
+        card.setTextViewText(android.R.id.title, "Obreeze Browser");
         String state = paused ? "Paused" : "Downloading...";
         card.setTextViewText(android.R.id.text1, (state + " " + progress).trim());
         Notification.Action toggle = notification.actions[TOGGLE], cancel = notification.actions[CANCEL];
