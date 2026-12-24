@@ -325,6 +325,7 @@ public final class FluentIcons {
 
     public static Path getUnitPath(int id) {
         if (id < 0 || id >= COUNT) return null;
+        if (MiuixStyle.isEnabled()) return MiuixIcons.getUnitPath(id);
         Path p = CACHE[id];
         if (p != null) return p;
         float[] d = DATA[id];

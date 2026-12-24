@@ -6,6 +6,8 @@ import android.app.FragmentManager;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.animation.ValueAnimator;
+import android.widget.CompoundButton;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.graphics.Canvas;
@@ -841,6 +843,7 @@ public final class ObreezeCustomizeEngine {
 
         private int draftPage; // 0 = Default, 1 = User Custom
         private int draftBlur;
+        private boolean draftMiuix = MiuixStyle.isEnabled();
         private Bitmap draftCustomBitmap;
 
         private final PreviewPagerView previewPager;
@@ -1041,6 +1044,10 @@ public final class ObreezeCustomizeEngine {
             cardLp.rightMargin = dp(activity, 16);
             rootCol.addView(sliderCard, cardLp);
 
+            LinearLayout.LayoutParams menuCardLp = new LinearLayout.LayoutParams(cardLp);
+            menuCardLp.topMargin = dp(activity, 12);
+            rootCol.addView(buildNavMenuCard(cardCol, titleCol, subCol), menuCardLp);
+
             addView(rootCol, new FrameLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
@@ -1060,6 +1067,48 @@ public final class ObreezeCustomizeEngine {
 
             syncSelectionUi();
             updateBlurUi();
+        }
+
+        private View buildNavMenuCard(int cardColor, int titleColor, int summaryColor) {
+            LinearLayout card = new LinearLayout(activity);
+            card.setGravity(Gravity.CENTER_VERTICAL);
+            GradientDrawable background = new GradientDrawable();
+            background.setCornerRadius(dpF(activity, 20f));
+            background.setColor(cardColor);
+            card.setBackground(background);
+            card.setPadding(dp(activity, 18), dp(activity, 14), dp(activity, 18), dp(activity, 14));
+
+            LinearLayout texts = new LinearLayout(activity);
+            texts.setOrientation(LinearLayout.VERTICAL);
+            TextView title = new TextView(activity);
+            title.setText("Enable miuix navmenu");
+            title.setTextColor(titleColor);
+            title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f);
+            title.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+            texts.addView(title);
+            TextView summary = new TextView(activity);
+            summary.setText("Menu layout and icons in MIUIX style");
+            summary.setTextColor(summaryColor);
+            summary.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
+            texts.addView(summary);
+            card.addView(texts, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+            final CouiSwitch toggle = new CouiSwitch(activity, draftMiuix);
+            toggle.setContentDescription("Enable miuix navmenu");
+            card.addView(toggle, new LinearLayout.LayoutParams(dp(activity, 48), dp(activity, 32)));
+            card.setOnClickListener(new OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    toggle.toggle();
+                }
+            });
+            toggle.setOnCheckedChangeListener(new CompoundButton.OnCheckedChangeListener() {
+                @Override
+                public void onCheckedChanged(CompoundButton button, boolean checked) {
+                    draftMiuix = checked;
+                }
+            });
+            return card;
         }
 
         private View buildPreviewCard(final int pageIndex) {
@@ -1239,6 +1288,7 @@ public final class ObreezeCustomizeEngine {
             if (closing) return;
             closing = true;
             saveSettings(activity, pageToMode(draftPage), draftBlur, draftCustomBitmap);
+            MiuixStyle.setEnabled(activity, draftMiuix);
             if (onApplied != null) {
                 onApplied.run();
             }
@@ -1569,6 +1619,45 @@ public final class ObreezeCustomizeEngine {
     }
 
     /** 18dp ColorOS 17 capsule slider using live ColorOS Monet Accent Bridge. */
+    /** Same switch as in the browser's settings. */
+    private static final class CouiSwitch extends CompoundButton {
+        private static final long MOVE_MS = 220L;
+        private final ValueAnimator thumb = new ValueAnimator();
+        private float position;
+
+        CouiSwitch(Context context, boolean checked) {
+            super(context);
+            setClickable(true);
+            super.setChecked(checked);
+            position = checked ? 1f : 0f;
+            thumb.setDuration(MOVE_MS);
+            thumb.setInterpolator(new DecelerateInterpolator(1.6f));
+            thumb.addUpdateListener(new ValueAnimator.AnimatorUpdateListener() {
+                @Override
+                public void onAnimationUpdate(ValueAnimator animation) {
+                    position = (Float) animation.getAnimatedValue();
+                    invalidate();
+                }
+            });
+        }
+
+        @Override
+        public void setChecked(boolean checked) {
+            boolean changed = checked != isChecked();
+            super.setChecked(checked);
+            if (changed && thumb != null) {
+                thumb.cancel();
+                thumb.setFloatValues(position, checked ? 1f : 0f);
+                thumb.start();
+            }
+        }
+
+        @Override
+        protected void onDraw(Canvas canvas) {
+            CouiBrowserUiEnhancer.drawCouiSwitch(this, canvas, position);
+        }
+    }
+
     private static final class CouiCapsuleSliderDrawable extends Drawable {
         private final Context ctx;
         private final SeekBar sb;

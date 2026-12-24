@@ -444,6 +444,19 @@ public final class CouiBrowserUiEnhancer {
                     pos = Math.max(0f, Math.min(1f, sSwitchThumbPosField.getFloat(sw)));
                 } catch (Throwable ignored) {}
             }
+            return drawCouiSwitch(sw, canvas, pos);
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
+    /** @param pos thumb position, 0 = off, 1 = on */
+    static boolean drawCouiSwitch(CompoundButton sw, Canvas canvas, float pos) {
+        try {
+            Context ctx = sw.getContext();
+            boolean dark = isDarkMode(ctx);
+            int w = sw.getWidth();
+            int h = sw.getHeight();
             if (sw.getLayoutDirection() == View.LAYOUT_DIRECTION_RTL) {
                 pos = 1.0f - pos;
             }
@@ -624,6 +637,12 @@ public final class CouiBrowserUiEnhancer {
 
     /** Draws stock ColorOS 17 coui_back_arrow_normal (24x24 viewport: M10.1,4.4L2.5,12M2.5,12L10.1,19.6M2.5,12L21.5,12.001). */
     static void drawCouiBackArrow(Canvas canvas, float cx, float cy, float sizePx, Paint paint) {
+        if (MiuixStyle.isEnabled()) {
+            Paint fill = new Paint(paint);
+            fill.setStyle(Paint.Style.FILL);
+            FluentIcons.drawCentered(canvas, FluentIcons.BACK, cx, cy, sizePx, fill);
+            return;
+        }
         float scale = sizePx / 24.0f;
         float ox = cx - 12.0f * scale;
         float oy = cy - 12.0f * scale;
@@ -5416,6 +5435,7 @@ public final class CouiBrowserUiEnhancer {
             TextView actionBtn, ImageView iconView) {
         if (container == null || root == null) return;
         try {
+            ObreezeConnectivityToast.avoid(container);
             Context ctx = container.getContext();
             boolean dark = isDarkMode(ctx);
             int maxRadiusPx = dp(ctx, 999);
@@ -6214,6 +6234,7 @@ public final class CouiBrowserUiEnhancer {
                 container.setLayoutParams(lp);
             }
             styleSonnerMessageBanner(banner);
+            ObreezeConnectivityToast.avoid(banner);
         } catch (Throwable t) {
             Log.w(TAG, "onSonnerMessageAdded err", t);
         }
@@ -11960,8 +11981,8 @@ public final class CouiBrowserUiEnhancer {
         private final AccessoryCircleView leftCircleView;
         private final CenterCapsuleView centerPillView;
         private final AccessoryCircleView rightCircleView;
-        private final int circleSizePx;
-        private final int expandedLeftWidthPx;
+        private int circleSizePx;
+        private int expandedLeftWidthPx;
         private final int sideGapPx;
         private final Paint navShadowPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Path navShadowClip = new Path();
@@ -13108,7 +13129,7 @@ public final class CouiBrowserUiEnhancer {
                 cc.setVisibility(View.VISIBLE);
             }
             int headerH = (cc != null && cc.getHeight() > 0) ? cc.getHeight() : dp(activity, 108);
-            int navH = (getHeight() > 0) ? getHeight() : (dp(activity, 58 + 10) + currentBottomPadPx);
+            int navH = (getHeight() > 0) ? getHeight() : (circleSizePx + dp(activity, 10) + currentBottomPadPx);
 
             final float startTop = (cc != null) ? cc.getTranslationY() : currentTopTransY;
             final float endTop = hide ? -(headerH + dpF(activity, 12f)) : 0f;
@@ -13780,14 +13801,14 @@ public final class CouiBrowserUiEnhancer {
             setClipChildren(false);
             setClipToPadding(false);
 
-            int padH = dp(activity, 16);
+            int padH = sidePadding();
             int padT = dp(activity, 10);
             currentBottomPadPx = dp(activity, 24);
             setPadding(padH, padT, padH, currentBottomPadPx);
 
-            int barHeight = dp(activity, 58);
-            this.circleSizePx = dp(activity, 58);
-            this.expandedLeftWidthPx = dp(activity, 112);
+            this.circleSizePx = dp(activity, MiuixStyle.isEnabled() ? MiuixStyle.BAR_HEIGHT_DP : 58);
+            this.expandedLeftWidthPx = circleSizePx + dp(activity, 54);
+            int barHeight = circleSizePx;
             this.sideGapPx = dp(activity, 12);
             this.navShadowBlur = new BlurMaskFilter(dpF(activity, 10f), BlurMaskFilter.Blur.NORMAL);
 
@@ -13807,12 +13828,12 @@ public final class CouiBrowserUiEnhancer {
             );
             centerLp.leftMargin = circleSizePx + sideGapPx;
             centerLp.rightMargin = circleSizePx + sideGapPx;
-            addView(centerPillView, centerLp);
 
             // 3. Detached Right COUI Frosted Circle (Menu)
             rightCircleView = new AccessoryCircleView(activity, false);
             LayoutParams rightLp = new LayoutParams(circleSizePx, barHeight, Gravity.END | Gravity.BOTTOM);
             addView(rightCircleView, rightLp);
+            addView(centerPillView, centerLp);
 
             // Hardware-accelerated native COUI frosted blur slots (standard AOSP SurfaceControl blur
             // clipped strictly to inset height/2f circular capsule with 0 px corner bleed!)
@@ -13845,7 +13866,7 @@ public final class CouiBrowserUiEnhancer {
                         navBottom = insets.getSystemWindowInsetBottom();
                         imeVisible = navBottom > dp(v.getContext(), 120);
                     }
-                    int hPad = dp(v.getContext(), 16);
+                    int hPad = sidePadding();
                     int tPad = dp(v.getContext(), 10);
                     currentBottomPadPx = Math.max(dp(v.getContext(), 18), navBottom + dp(v.getContext(), 6));
                     v.setPadding(hPad, tPad, hPad, currentBottomPadPx);
@@ -13853,14 +13874,35 @@ public final class CouiBrowserUiEnhancer {
                     lastFullscreenState = fullscreenNow;
                     setFullscreenHidden(fullscreenNow);
                     if (flyoutOverlay != null) {
-                        flyoutOverlay.updateAnchorMargin(currentBottomPadPx + dp(v.getContext(), 58 + 10));
+                        flyoutOverlay.updateAnchorMargin(currentBottomPadPx + circleSizePx + dp(v.getContext(), 10));
                     }
                     if (extensionQuickOverlay != null) {
-                        extensionQuickOverlay.updateAnchorMargin(currentBottomPadPx + dp(v.getContext(), 58 + 14));
+                        extensionQuickOverlay.updateAnchorMargin(currentBottomPadPx + circleSizePx + dp(v.getContext(), 14));
                     }
                     return insets;
                 }
             });
+        }
+
+        private int sidePadding() {
+            return dp(activity, MiuixStyle.isEnabled() ? MiuixStyle.BAR_SIDE_DP : 16);
+        }
+
+        /** Give the bar its size after "Enable miuix navmenu" was switched. */
+        private void resizeForStyle() {
+            int size = dp(activity, MiuixStyle.isEnabled() ? MiuixStyle.BAR_HEIGHT_DP : 58);
+            if (size == circleSizePx) return;
+            circleSizePx = size;
+            expandedLeftWidthPx = size + dp(activity, 54);
+            setPadding(sidePadding(), getPaddingTop(), sidePadding(), currentBottomPadPx);
+            for (View piece : new View[] {leftCircleView, centerPillView, rightCircleView}) {
+                MarginLayoutParams layout = (MarginLayoutParams) piece.getLayoutParams();
+                layout.height = size;
+                if (piece == rightCircleView) layout.width = size;
+                if (piece == centerPillView) layout.rightMargin = size + sideGapPx;
+                piece.setLayoutParams(layout);
+            }
+            applyNavMorphGeometry(leftMorphPos);
         }
 
         @Override
@@ -13989,7 +14031,7 @@ public final class CouiBrowserUiEnhancer {
         }
 
         int getNavBarReservedBottomPx() {
-            return currentBottomPadPx + dp(activity, 58 + 14);
+            return currentBottomPadPx + circleSizePx + dp(activity, 14);
         }
 
         CouiTabContextFlyoutOverlay ensureTabContextFlyoutOverlay() {
@@ -14034,7 +14076,7 @@ public final class CouiBrowserUiEnhancer {
                 extensionQuickOverlay.setNavBar(this);
             }
             extensionQuickOverlay.updateTheme(isDark);
-            extensionQuickOverlay.updateAnchorMargin(currentBottomPadPx + dp(activity, 58 + 14));
+            extensionQuickOverlay.updateAnchorMargin(currentBottomPadPx + circleSizePx + dp(activity, 14));
             extensionQuickOverlay.bringToFront();
             return extensionQuickOverlay;
         }
@@ -14085,7 +14127,7 @@ public final class CouiBrowserUiEnhancer {
                 flyoutOverlay.setNavBar(this);
             }
             flyoutOverlay.updateTheme(isDark);
-            flyoutOverlay.updateAnchorMargin(currentBottomPadPx + dp(activity, 58 + 10));
+            flyoutOverlay.updateAnchorMargin(currentBottomPadPx + circleSizePx + dp(activity, 10));
             flyoutOverlay.bringToFront();
             if (flyoutOverlay.isOpen()) {
                 flyoutOverlay.dismiss();
@@ -14114,9 +14156,15 @@ public final class CouiBrowserUiEnhancer {
                     viewBackdropValid = false;
                     viewBackdropDirty = true;
                     lastViewScrollHash = 0;
+                    resizeForStyle();
                     leftCircleView.invalidate();
                     centerPillView.invalidate();
                     rightCircleView.invalidate();
+                    if (flyoutOverlay != null && flyoutOverlay.isOutdated()) {
+                        ((ViewGroup) flyoutOverlay.getParent()).removeView(flyoutOverlay);
+                        flyoutOverlay = null;
+                        if (decor != null) MiuixStyle.redraw(decor);
+                    }
                     if (flyoutOverlay != null) flyoutOverlay.invalidateCard();
                     // Re-capture active NTP TabContentManager thumbnail on next frame after wallpaper redraw
                     if (decor != null) {
@@ -14345,7 +14393,7 @@ public final class CouiBrowserUiEnhancer {
                 canvas.drawRoundRect(circleRect, radius - 0.5f, radius - 0.5f, borderPaint);
 
                 // Official Microsoft Fluent UI 24dp Icons + fluid Glasmio morph: < <-> [+, Close All]
-                int fgCol = isDark ? 0xF5FFFFFF : 0xFF141414;
+                int fgCol = MiuixStyle.isEnabled() ? MiuixStyle.barIcon(isDark) : isDark ? 0xF5FFFFFF : 0xFF141414;
                 int baseAlpha = Color.alpha(fgCol);
                 iconFillPaint.setColor(fgCol);
                 iconPaint.setColor(fgCol);
@@ -14602,10 +14650,36 @@ public final class CouiBrowserUiEnhancer {
                 }
             }
 
+            private final LiquidNavPill liquid = new LiquidNavPill(this, selectedCenterIndex, new LiquidNavPill.Host() {
+                private final int[] icons = {FluentIcons.SEARCH_FILLED, FluentIcons.HOME_FILLED, FluentIcons.TABS_FILLED};
+
+                @Override
+                public void drawIcon(Canvas canvas, int index, float x, float y, float size, Paint paint) {
+                    FluentIcons.drawCentered(canvas, icons[index], x, y, size, paint);
+                }
+
+                @Override
+                public String label(int index) {
+                    return CENTER_LABELS[index];
+                }
+
+                @Override
+                public void onHover() {
+                    performCouiHaptic(CenterCapsuleView.this);
+                }
+
+                @Override
+                public void onChosen(int index) {
+                    selectedCenterIndex = index;
+                    dispatchNavAction(index + 1);
+                }
+            });
+
             void setTabSwitcherMorphProgress(float m) {
                 float clamped = Math.max(0f, Math.min(1f, m));
                 if (Math.abs(tabSwitcherMorph - clamped) > 0.001f) {
                     tabSwitcherMorph = clamped;
+                    liquid.setSearchWidth(1f - clamped);
                     invalidate();
                 }
             }
@@ -14614,6 +14688,8 @@ public final class CouiBrowserUiEnhancer {
                 int clamped = Math.max(0, Math.min(CENTER_ITEM_COUNT - 1, newIndex));
                 int prev = selectedCenterIndex;
                 selectedCenterIndex = clamped;
+                liquid.select(clamped);
+                if (MiuixStyle.isEnabled()) return;
                 if (getWidth() <= 0) {
                     invalidate();
                     return;
@@ -14629,6 +14705,7 @@ public final class CouiBrowserUiEnhancer {
 
             @Override
             protected void onDetachedFromWindow() {
+                liquid.stop();
                 if (springRunning) {
                     springRunning = false;
                     Choreographer.getInstance().removeFrameCallback(pillSpringTick);
@@ -14654,7 +14731,6 @@ public final class CouiBrowserUiEnhancer {
                         }
                     }
                 });
-                setClipToOutline(true);
 
                 borderPaint.setStyle(Paint.Style.STROKE);
                 borderPaint.setStrokeWidth(1.0f);
@@ -14689,6 +14765,14 @@ public final class CouiBrowserUiEnhancer {
 
                 float radius = h * 0.5f;
                 capsuleRect.set(0.5f, 0.5f, w - 0.5f, h - 0.5f);
+                if (MiuixStyle.isEnabled()) {
+                    boolean blurred = drawViewBackdropBlur(canvas, this, capsuleRect, radius)
+                            || !isInViewBackdropMode() && blurController.isBlurActive();
+                    liquid.setColors(isDark, CouiThemeBridge.getControlAccentColor(getContext(), isDark),
+                            isDark ? (blurred ? 0xB8202024 : 0xF2242426) : blurred ? 0xB8FFFFFF : 0xF2FFFFFF);
+                    liquid.draw(canvas);
+                    return;
+                }
 
                 // Hardware-accelerated native COUI frosted blur + clean neutral translucent glaze + 1px hairline
                 boolean viewBlur = drawViewBackdropBlur(canvas, this, capsuleRect, radius);
@@ -14776,6 +14860,7 @@ public final class CouiBrowserUiEnhancer {
 
             @Override
             public boolean onTouchEvent(MotionEvent event) {
+                if (MiuixStyle.isEnabled()) return liquid.onTouch(event);
                 switch (event.getActionMasked()) {
                     case MotionEvent.ACTION_DOWN:
                         downX = event.getX();
@@ -14884,6 +14969,16 @@ public final class CouiBrowserUiEnhancer {
             new MenuItemSpec(MENU_SETTINGS, "Settings", ICON_SETTINGS)
         };
 
+        /** The menu in MIUIX order: one divider between two groups. */
+        private static final int[][] MIUIX_GROUPS = {
+            {MENU_NEW_TAB, MENU_NEW_INCOGNITO},
+            {MENU_BOOKMARKS, MENU_HISTORY, MENU_DOWNLOADS, MENU_EXTENSIONS},
+            {MENU_SHARE, MENU_FIND_IN_PAGE, MENU_DESKTOP_SITE},
+            {MENU_CUSTOMIZE, MENU_SETTINGS}
+        };
+
+        private final boolean miuix = MiuixStyle.isEnabled();
+        private final float cornerDp = miuix ? MiuixStyle.MENU_CORNER_DP : 20f;
         private final Activity activity;
         private final SurfaceViewBlurController blurController;
         private CouiLiquidGlassNavBar navBar;
@@ -14973,7 +15068,7 @@ public final class CouiBrowserUiEnhancer {
             Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
             p.setColor(0xFF000000);
             p.setMaskFilter(new android.graphics.BlurMaskFilter(dpF(activity, 18f), android.graphics.BlurMaskFilter.Blur.NORMAL));
-            float r = dpF(activity, 20f);
+            float r = dpF(activity, cornerDp);
             c.drawRoundRect(new RectF(pad, pad, pad + cardW, pad + cardH), r, r, p);
             if (shadowBmp != null) shadowBmp.recycle();
             shadowBmp = bmp;
@@ -14983,6 +15078,9 @@ public final class CouiBrowserUiEnhancer {
 
         @Override
         protected void dispatchDraw(Canvas canvas) {
+            if (miuix && cardView != null) {
+                canvas.drawColor(Color.argb(Math.round(255 * MiuixStyle.windowDimming(isDark) * cardView.getAlpha()), 0, 0, 0));
+            }
             if (cardView != null && cardView.getVisibility() == View.VISIBLE && cardView.getAlpha() > 0.02f) {
                 int cw = cardView.getWidth();
                 int ch = cardView.getHeight();
@@ -14990,7 +15088,7 @@ public final class CouiBrowserUiEnhancer {
                     ensureFlyoutShadow(cw, ch);
                     if (shadowBmp != null) {
                         int pad = dp(activity, 26);
-                        float r = dpF(activity, 20f);
+                        float r = dpF(activity, cornerDp);
                         float cl = cardView.getLeft() + cardView.getTranslationX();
                         float ct = cardView.getTop() + cardView.getTranslationY();
                         float px = cl + cardView.getPivotX();
@@ -15092,9 +15190,10 @@ public final class CouiBrowserUiEnhancer {
                 btn.setClickable(true);
                 btn.setFocusable(true);
                 btn.setMinimumHeight(dp(activity, 40));
-                btn.setBackground(createRowHighlightDrawable(activity, isDark, dpF(activity, 12f)));
+                btn.setBackground(createButtonBackground(isDark));
                 FlyoutIconView iv = new FlyoutIconView(activity, quickIcons[i], isDark);
-                btn.addView(iv, new LinearLayout.LayoutParams(dp(activity, 20), dp(activity, 20)));
+                int iconPx = dp(activity, miuix ? MiuixStyle.ICON_DP : 20f);
+                btn.addView(iv, new LinearLayout.LayoutParams(iconPx, iconPx));
                 btn.setOnClickListener(new OnClickListener() {
                     @Override
                     public void onClick(View v) {
@@ -15111,12 +15210,12 @@ public final class CouiBrowserUiEnhancer {
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
             topDivider = new View(activity);
-            topDivider.setBackgroundColor(isDark ? 0x22FFFFFF : 0x14000000);
+            topDivider.setBackgroundColor(dividerColor(isDark));
             LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, Math.max(1, dp(activity, 0.75f)));
             dlp.leftMargin = dp(activity, 14);
             dlp.rightMargin = dp(activity, 14);
-            cardView.addView(topDivider, dlp);
+            cardView.addView(topDivider, miuix ? miuixDividerLayout() : dlp);
 
             // Scrollable vertical menu rows
             ScrollView sv = new ScrollView(activity);
@@ -15127,7 +15226,11 @@ public final class CouiBrowserUiEnhancer {
             listContainer = new LinearLayout(activity);
             listContainer.setBackgroundColor(Color.TRANSPARENT);
             listContainer.setOrientation(LinearLayout.VERTICAL);
-            listContainer.setPadding(dp(activity, 6), dp(activity, 6), dp(activity, 6), dp(activity, 8));
+            if (miuix) {
+                listContainer.setPadding(0, 0, 0, dp(activity, MiuixStyle.MENU_BOTTOM_DP));
+            } else {
+                listContainer.setPadding(dp(activity, 6), dp(activity, 6), dp(activity, 6), dp(activity, 8));
+            }
             buildMenuRows();
             sv.addView(listContainer, new FrameLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
@@ -15139,19 +15242,24 @@ public final class CouiBrowserUiEnhancer {
             cardView.setMaxHeight(maxListH + dp(activity, 58));
 
             FrameLayout.LayoutParams clp = new FrameLayout.LayoutParams(
-                    dp(activity, 232), ViewGroup.LayoutParams.WRAP_CONTENT,
+                    dp(activity, miuix ? MiuixStyle.MENU_WIDTH_DP : 232), ViewGroup.LayoutParams.WRAP_CONTENT,
                     Gravity.END | Gravity.BOTTOM);
-            clp.rightMargin = dp(activity, 16);
+            clp.rightMargin = dp(activity, miuix ? MiuixStyle.BAR_SIDE_DP : 16);
             clp.bottomMargin = dp(activity, 90);
+            if (miuix) clp.topMargin = systemStatusBarHeight(activity) + dp(activity, 8);
             addView(cardView, clp);
             // Hardware-accelerated native COUI frosted blur for Hamburger Flyout Menu (zero thick glass rim)
             if (blurController != null) {
-                blurController.setSlot(SurfaceViewBlurController.SLOT_FLYOUT, cardView, 20f, 22);
+                blurController.setSlot(SurfaceViewBlurController.SLOT_FLYOUT, cardView, cornerDp, 22);
             }
         }
 
         private void buildMenuRows() {
             listContainer.removeAllViews();
+            if (miuix) {
+                buildMiuixRows();
+                return;
+            }
             int textColor = isDark ? 0xF0FFFFFF : 0xFF191919;
             for (final MenuItemSpec item : MENU_ITEMS) {
                 LinearLayout row = new LinearLayout(activity);
@@ -15177,21 +15285,94 @@ public final class CouiBrowserUiEnhancer {
                 row.addView(label, new LinearLayout.LayoutParams(
                         0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
-                row.setOnClickListener(new OnClickListener() {
-                    @Override
-                    public void onClick(View v) {
-                        performCouiHaptic(v);
-                        dismiss();
-                        if (item.id == MENU_CUSTOMIZE) {
-                            if (navBar != null) navBar.openCustomizePage();
-                        } else {
-                            dispatchChromiumMenuAction(activity, item.id);
-                        }
-                    }
-                });
+                openOnClick(row, item.id);
                 listContainer.addView(row, new LinearLayout.LayoutParams(
                         ViewGroup.LayoutParams.MATCH_PARENT, dp(activity, 44)));
             }
+        }
+
+        private void openOnClick(View row, final int itemId) {
+            row.setOnClickListener(new OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    performCouiHaptic(v);
+                    dismiss();
+                    if (itemId == MENU_CUSTOMIZE) {
+                        if (navBar != null) navBar.openCustomizePage();
+                    } else {
+                        dispatchChromiumMenuAction(activity, itemId);
+                    }
+                }
+            });
+        }
+
+        private void buildMiuixRows() {
+            for (int group = 0; group < MIUIX_GROUPS.length; group++) {
+                if (group > 0) {
+                    View divider = new View(activity);
+                    divider.setBackgroundColor(dividerColor(isDark));
+                    listContainer.addView(divider, miuixDividerLayout());
+                }
+                int[] ids = MIUIX_GROUPS[group];
+                for (int id : ids) {
+                    listContainer.addView(buildMiuixRow(findMenuItem(id)), new LinearLayout.LayoutParams(
+                            ViewGroup.LayoutParams.MATCH_PARENT, dp(activity, MiuixStyle.ROW_HEIGHT_DP)));
+                }
+            }
+        }
+
+        private View buildMiuixRow(MenuItemSpec item) {
+            int side = dp(activity, MiuixStyle.ROW_SIDE_PADDING_DP);
+            LinearLayout row = new LinearLayout(activity);
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            row.setClickable(true);
+            row.setFocusable(true);
+            row.setPadding(side, 0, side, 0);
+            row.setBackground(MiuixStyle.rowBackground(isDark));
+
+            int iconPx = dp(activity, MiuixStyle.ICON_DP);
+            LinearLayout.LayoutParams iconLayout = new LinearLayout.LayoutParams(iconPx, iconPx);
+            iconLayout.setMarginEnd(dp(activity, MiuixStyle.ICON_GAP_DP));
+            row.addView(new FlyoutIconView(activity, item.iconType, isDark), iconLayout);
+
+            TextView label = new TextView(activity);
+            label.setTextColor(MiuixStyle.onSurfaceContainer(isDark));
+            label.setTextSize(TypedValue.COMPLEX_UNIT_SP, MiuixStyle.TEXT_SP);
+            label.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+            label.setSingleLine(true);
+            label.setText(item.label);
+            row.addView(label, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+            openOnClick(row, item.id);
+            return row;
+        }
+
+        private LinearLayout.LayoutParams miuixDividerLayout() {
+            LinearLayout.LayoutParams layout = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, dp(activity, MiuixStyle.DIVIDER_DP));
+            int side = dp(activity, MiuixStyle.ROW_SIDE_PADDING_DP);
+            int gap = dp(activity, MiuixStyle.DIVIDER_GAP_DP);
+            layout.setMargins(side, gap, side, gap);
+            return layout;
+        }
+
+        private int dividerColor(boolean dark) {
+            if (miuix) return MiuixStyle.dividerLine(dark);
+            return dark ? 0x22FFFFFF : 0x14000000;
+        }
+
+        private Drawable createButtonBackground(boolean dark) {
+            return createRowHighlightDrawable(activity, dark, dpF(activity, 12f));
+        }
+
+        private static MenuItemSpec findMenuItem(int id) {
+            for (MenuItemSpec item : MENU_ITEMS) {
+                if (item.id == id) return item;
+            }
+            throw new IllegalArgumentException("No menu item " + id);
+        }
+
+        boolean isOutdated() {
+            return miuix != MiuixStyle.isEnabled();
         }
 
         private static Drawable createRowHighlightDrawable(Context ctx, boolean dark, float cornerPx) {
@@ -15214,10 +15395,10 @@ public final class CouiBrowserUiEnhancer {
         public void updateTheme(boolean dark) {
             if (this.isDark != dark) {
                 this.isDark = dark;
-                topDivider.setBackgroundColor(dark ? 0x22FFFFFF : 0x14000000);
+                topDivider.setBackgroundColor(dividerColor(dark));
                 for (int i = 0; i < quickBar.getChildCount(); i++) {
                     View c = quickBar.getChildAt(i);
-                    c.setBackground(createRowHighlightDrawable(activity, dark, dpF(activity, 12f)));
+                    c.setBackground(createButtonBackground(dark));
                     if (c instanceof ViewGroup && ((ViewGroup) c).getChildCount() > 0) {
                         View iv = ((ViewGroup) c).getChildAt(0);
                         if (iv instanceof FlyoutIconView) ((FlyoutIconView) iv).setDarkMode(dark);
@@ -15303,7 +15484,7 @@ public final class CouiBrowserUiEnhancer {
                 // 90-degree inner rectangle cutout while bleeding penumbra across the translucent rim (menu-white-box.jpg).
                 // Outer drop shadow is rendered cleanly in CouiGlassFlyoutOverlay.dispatchDraw() via clipOutPath().
                 setElevation(0f);
-                final float radiusPx = dpF(ctx, 20f);
+                final float radiusPx = dpF(ctx, cornerDp);
                 setOutlineProvider(new ViewOutlineProvider() {
                     @Override
                     public void getOutline(View view, Outline outline) {
@@ -15334,8 +15515,14 @@ public final class CouiBrowserUiEnhancer {
                 int w = getWidth();
                 int h = getHeight();
                 if (w > 0 && h > 0) {
-                    float r = dpF(getContext(), 20f);
+                    float r = dpF(getContext(), cornerDp);
                     cardRect.set(0.5f, 0.5f, w - 0.5f, h - 0.5f);
+                    if (miuix) {
+                        bgPaint.setColor(MiuixStyle.surfaceContainer(isDark));
+                        canvas.drawRoundRect(cardRect, r, r, bgPaint);
+                        super.onDraw(canvas);
+                        return;
+                    }
                     // Hardware-accelerated native COUI frosted blur + clean translucent glaze + 1px hairline
                     boolean viewBlur = (navBar != null && navBar.drawViewBackdropBlur(canvas, this, cardRect, r));
                     boolean realBlur = viewBlur || ((navBar == null || !navBar.isInViewBackdropMode())
@@ -15400,8 +15587,9 @@ public final class CouiBrowserUiEnhancer {
                 float w = getWidth();
                 float h = getHeight();
                 if (w <= 0 || h <= 0) return;
-                p.setColor(isDark ? 0xEBFFFFFF : 0xFF191919);
-                float sz = Math.min(w, h) * 1.04f;
+                boolean miuix = MiuixStyle.isEnabled();
+                p.setColor(miuix ? MiuixStyle.onSurfaceContainer(isDark) : isDark ? 0xEBFFFFFF : 0xFF191919);
+                float sz = Math.min(w, h) * (miuix ? 1f : 1.04f);
                 FluentIcons.drawCentered(c, fluentIconId, w * 0.5f, h * 0.5f, sz, p);
             }
         }

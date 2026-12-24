@@ -23,6 +23,9 @@
 - **Built-In Privacy & Link Cleaner:** Automatically strips annoying tracking tags (like `utm_*`, `fbclid`, and `gclid`) from links as you browse, powered by a lightweight native engine that uses zero battery in the background.
 - **Customizable Home Wallpaper:** Choose between the clean **Default** look or set your own photo under **Menu → Customize**, complete with an adjustable blur slider.
 - **Clean Capsule Undo Notifications:** Closing a tab shows a rounded floating pill right above the bottom bar with a one-tap **Undo** button — never hidden behind navigation buttons.
+- **Connection Toasts:** "No internet connection" and "Back online" appear in the same place above the bottom bar, not under the status bar, and turn green before they leave.
+- **miuix Navmenu:** Turn on **Menu → Customize → Enable miuix navmenu** for a liquid-glass bottom bar and MIUIX icons throughout the app.
+- **Downloads in the Magic Capsule:** On Honor MagicOS builds that allow it, a running download shows as a capsule with its percentage. Tap it for **Pause** and **Cancel**, tap again for the Downloads page.
 
 ---
 
@@ -68,6 +71,8 @@ OBreeze Browser is made possible by open-source projects and designers across th
 
 - [**Fluent Icons**](https://icon-sets.iconify.design/fluent/) by **Microsoft** (via [Iconify](https://iconify.design/)) — crisp vector icons used across navigation, menus, and the empty tab switcher.
 - [**Sonner**](https://github.com/emilkowalski/sonner) by **Emil Kowalski** — design inspiration for the clean, rounded floating Undo toast notifications.
+- [**miuix**](https://github.com/compose-miuix-ui/miuix) by the **compose-miuix-ui** contributors — the MIUIX symbols (Apache-2.0), menu layout and switch style.
+- [**AndroidLiquidGlass**](https://github.com/Kyant0/AndroidLiquidGlass) by **Kyant0** — the liquid-glass technique behind the bottom bar's pill.
 - [**Vanadium**](https://github.com/GrapheneOS/Vanadium) by **GrapheneOS** — security and privacy hardening patches.
 - [**Titanium Browser for Android**](https://github.com/jqssun/android-titanium-browser) & [**Titanium Extension**](https://github.com/jqssun/android-titanium-extension) — Chromium Android & extension foundation.
 

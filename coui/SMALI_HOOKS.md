@@ -43,6 +43,9 @@ Current verified baseline: **Chromium `159.0.8154.58`** (`versionCode=815405874`
 | `Law1.{x,E}` / `Lgpf.a` / `GestureListenerManagerImpl` | Synchronized top+bottom bar auto-hide with zero top gap |
 | `TabContentManager` / `Ltmg.i` / `Lldg.c` / `Lki5` / `Lbi5` | Clean Hub transitions, COUI tab-card context flyout, neutral omnibox suggestions |
 | `Lbdi;->a` (`ViewDrawBlocker`) + lazy COUI startup | Unblocks Chromium's ~350 ms `AppLaunchDrawBlocker` Frame-1 hold and defers `ObreezeRustBridge`, `SurfaceViewBlurController`, `AudioManager`, `CouiExtBridge`, and `BrowserControls` reflection off `onResume()` (~200 ms true cold start with ART AOT) |
+| `Ldla.b(Z)V` + debounce in `Lala.b` / `Lbla.onResult` (10 s / 5 s -> 2 s) | `ObreezeConnectivityToast.show`: offline and online toasts above the navmenu instead of the status indicator |
+| `Lrt4.b(Context, I, Ltu4, I)` (`DownloadNotificationFactory`) | `ObreezeDownloadCapsule.decorate`: Magic Capsule data on running and paused downloads (Honor MagicOS only) |
+| `resources.arsc` + `res/capsule/card.xml` | `tools/capsule_resources.py` appends two drawables and one layout behind the last ids of their types |
 
 ## Reproducible Multi-ABI Packaging
 

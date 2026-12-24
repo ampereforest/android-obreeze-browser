@@ -20,6 +20,8 @@ import time
 import zipfile
 from pathlib import Path
 
+from capsule_resources import add_capsule
+
 REPO_DIR = Path(__file__).resolve().parent.parent
 WORK_DIR = Path(os.environ.get("WORK", str(REPO_DIR / "build" / "work")))
 TOOLS_BIN = Path(os.environ.get("TOOLS_BIN", "/usr/bin"))
@@ -1553,6 +1555,36 @@ def apply_all_159_smali_hooks(smali_root: Path):
         return t
     apply("dex2/di9.smali", patch_di9, "MessageBannerViewBinder.SonnerGlass")
 
+    # 49. dla.b(Z) (OfflineIndicatorController.onConnectivityChanged): a Sonner toast above the navigation bar instead of
+    #     the status indicator, which lies under the status bar. The first "online" after a start stays unreported.
+    def patch_dla(t):
+        return _regex_sub_once(
+            t,
+            r"(    :cond_21\n(?:\s*\.line \d+\n|\s*\n)*    iput-boolean v4, p0, Ldla;->o:Z\n)[\s\S]*?(    :goto_73\n)",
+            r"\1\n    iget-object v0, p0, Ldla;->a:Ltg2;\n\n"
+            r"    invoke-static {v0, p1}, Lorg/chromium/chrome/browser/coui/ObreezeConnectivityToast;->show(Landroid/app/Activity;Z)V\n\n\2",
+            "dla.b",
+        )
+    apply("dex1/dla.smali", patch_dla, "OfflineIndicator.SonnerToast")
+    # Chromium waits 10 s before it reports a change, and 5 s after its start; 2 s still hide a Wi-Fi/mobile handover.
+    apply("dex1/ala.smali", lambda t: _regex_sub_once(
+        t, r"iget-short v1, v0, Lala;->r:S", "const/16 v1, 0x7d0", "ala.b"), "OfflineDetector.StableTime")
+    apply("dex1/bla.smali", lambda t: _regex_sub_once(
+        t, r"const-wide/16 v4, 0x1388", "const-wide/16 v4, 0x7d0", "bla.onResult"), "OfflineIndicator.StartTime")
+
+    # 50. rt4.b (DownloadNotificationFactory.buildNotification): Magic Capsule data on running downloads
+    def patch_rt4(t):
+        return _regex_sub_once(
+            t,
+            r"(    :goto_303\n(?:\s*\.line \d+\n|\s*\n)*    invoke-virtual \{v8\}, Lim2;->d\(\)Landroid/app/Notification;\n"
+            r"(?:\s*\.line \d+\n|\s*\n)*    move-result-object )v7\n",
+            r"\1v0\n\n    move-object/from16 v1, p0\n\n    move/from16 v2, p1\n\n"
+            r"    invoke-static {v0, v1, v2}, Lorg/chromium/chrome/browser/coui/ObreezeDownloadCapsule;->"
+            r"decorate(Landroid/app/Notification;Landroid/content/Context;I)Landroid/app/Notification;\n\n    move-result-object v7\n",
+            "rt4.b",
+        )
+    apply("dex1/rt4.smali", patch_rt4, "DownloadNotification.MagicCapsule")
+
     print(f"  [SMALI] Applied {hooks_applied} hook groups cleanly.")
 
 
@@ -1629,6 +1661,10 @@ DEX1_HOOK_CLASSES = [
     "Lula;",
     "Lnla;",
     "Lorg/chromium/chrome/browser/download/dialogs/DownloadLocationCustomView;",
+    "Ldla;",
+    "Lala;",
+    "Lbla;",
+    "Lrt4;",
 ]
 
 DEX2_HOOK_CLASSES = [
@@ -1790,6 +1826,22 @@ def patch_resources_pak(pak_bytes: bytes) -> bytes:
     return bytes(out)
 
 
+def patch_locale_pak(pak_bytes: bytes) -> bytes:
+    """Say OBreeze instead of Titanium in the native strings (error pages, dialogs, notifications)."""
+    ver, enc, res_cnt, alias_cnt = struct.unpack_from("<IB3xHH", pak_bytes, 0)
+    assert ver == 5 and enc == 1, f"Expected a UTF-8 DataPack v5, got v{ver} encoding {enc}"
+    table_off = 12
+    entries = [struct.unpack_from("<HI", pak_bytes, table_off + i * 6) for i in range(res_cnt + 1)]
+    aliases = pak_bytes[table_off + (res_cnt + 1) * 6 : entries[0][1]]
+    table, blobs, offset = bytearray(), [], entries[0][1]
+    for (rid, start), (_, end) in zip(entries, entries[1:]):
+        blobs.append(pak_bytes[start:end].replace(b"Titanium", b"OBreeze"))
+        table += struct.pack("<HI", rid, offset)
+        offset += len(blobs[-1])
+    table += struct.pack("<HI", entries[-1][0], offset)
+    return pak_bytes[:table_off] + bytes(table) + aliases + b"".join(blobs)
+
+
 def should_keep_locale_entry(filename: str) -> bool:
     if not filename.startswith("assets/locales/") and not filename.startswith("assets/stored-locales/"):
         return True
@@ -1880,8 +1932,10 @@ def package_apk(abi: str, fast_java: bool = False, compress_level: int = 6):
                 zout.writestr(fn, data, compress_type=zipfile.ZIP_DEFLATED, compresslevel=compress_level)
                 continue
             if fn == "resources.arsc":
-                data = patch_resources_arsc(zin.read(fn))
+                data, capsule_files = add_capsule(patch_resources_arsc(zin.read(fn)), TOOLS_BIN / "aapt2", ANDROID_JAR)
                 zout.writestr(fn, data, compress_type=zipfile.ZIP_STORED)
+                for name, content in capsule_files.items():
+                    zout.writestr(name, content, compress_type=zipfile.ZIP_DEFLATED, compresslevel=compress_level)
                 continue
             if fn in icon_overrides:
                 ct = zipfile.ZIP_STORED if fn.endswith(".png") or "." not in os.path.basename(fn) else zipfile.ZIP_DEFLATED
@@ -1894,6 +1948,8 @@ def package_apk(abi: str, fast_java: bool = False, compress_level: int = 6):
                 continue
 
             data = zin.read(fn)
+            if fn.startswith(("assets/locales/", "assets/stored-locales/")) and ".pak" in fn and not fn.endswith(".info"):
+                data = patch_locale_pak(data)
             # Preserve ZIP_STORED for assets/ entries that upstream stores uncompressed (incl. Chromium's
             # assets/icudtl.dat+<hash>+ and *.pak+<hash>+ opened via AssetManager.openFd() / mmap!).
             # Deflate lib/*.so (allowed by extractNativeLibs=true) and res/ XML/drawable entries.
@@ -1917,6 +1973,9 @@ def package_apk(abi: str, fast_java: bool = False, compress_level: int = 6):
     run([TOOLS_BIN / "zipalign", "-f", "-P", "16", "4", unsigned_apk, aligned_apk])
     run([TOOLS_BIN / "zipalign", "-c", "-P", "16", "4", aligned_apk])
 
+    if os.environ.get("OBREEZE_UNSIGNED"):
+        print(f"==> Aligned, not signed: {aligned_apk}")
+        return aligned_apk
     if not KEYSTORE_PATH or not str(KEYSTORE_PATH) or not KEYSTORE_PATH.is_file():
         raise FileNotFoundError("Set OBREEZE_KEYSTORE to your signing keystore (.p12/.jks)")
     ks_pass = KEYSTORE_PASS_ENV or (KEYSTORE_PASS_FILE.read_text().strip() if KEYSTORE_PASS_FILE and KEYSTORE_PASS_FILE.is_file() else "")
