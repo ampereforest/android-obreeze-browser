@@ -30,6 +30,7 @@ KEYSTORE_PATH = Path(os.environ.get("OBREEZE_KEYSTORE", ""))
 KEYSTORE_PASS_FILE = Path(os.environ.get("OBREEZE_KEYSTORE_PASS_FILE", ""))
 KEYSTORE_PASS_ENV = os.environ.get("OBREEZE_KEYSTORE_PASS", "")
 
+RELEASE = 6  # Raise with every release: Android only updates to a higher version code.
 OLD_PKG = "io.github.jqssun.helium"
 NEW_PKG = "io.github.ampereforest.breeze"
 
@@ -182,7 +183,7 @@ def patch_android_manifest(axml_bytes):
     """
     1. Rewrites OLD_PKG -> NEW_PKG across the AXML string pool.
     2. Flips android:extractNativeLibs (attr resId 0x010104ea) from false -> true in-place.
-    3. Bumps android:versionCode (attr resId 0x0101021b) by +1 over upstream base.
+    3. Bumps android:versionCode (attr resId 0x0101021b) by RELEASE over upstream base.
     """
     ftype, fhdr, fsize = struct.unpack_from("<HHI", axml_bytes, 0)
     assert ftype == 0x0003, f"Expected AXML 0x0003, got 0x{ftype:04x}"
@@ -228,7 +229,7 @@ def patch_android_manifest(axml_bytes):
                         val_type = raw[aoff + 15]
                         val_data = struct.unpack_from("<I", raw, aoff + 16)[0]
                         assert val_type == 0x10, f"Expected TYPE_INT_DEC (0x10), got 0x{val_type:02x}"
-                        new_ver = val_data + 5
+                        new_ver = val_data + RELEASE
                         struct.pack_into("<I", raw, aoff + 16, new_ver)
                         ver_bumped = True
                         print(f"  [AXML] Bumped android:versionCode {val_data} -> {new_ver}")
