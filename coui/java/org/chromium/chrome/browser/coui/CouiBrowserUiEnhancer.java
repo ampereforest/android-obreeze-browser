@@ -11871,7 +11871,7 @@ public final class CouiBrowserUiEnhancer {
             if (cnt <= 0) return true;
             Object remover = tabModel.getClass().getMethod("F1").invoke(tabModel);
             if (remover == null) return false;
-            Class<?> zpfCls = Class.forName("zpf", false, cl);
+            Class<?> zpfCls = Class.forName("bqf", false, cl);
             Object builder = zpfCls.getMethod("a").invoke(null); // TabClosureParams.forCloseAllTabs()
             if (builder == null) return false;
             Field ff = findFieldHierarchy(builder.getClass(), "f");
@@ -12509,7 +12509,7 @@ public final class CouiBrowserUiEnhancer {
                 tabIsNativePageMethod = tabCls.getMethod("isNativePage");
                 tabGetWebContentsMethod = tabCls.getMethod("getWebContents");
 
-                Class<?> tkfCls = Class.forName("gpf", false, cl);
+                Class<?> tkfCls = Class.forName("ipf", false, cl);
                 tkfUpdateMethod = tkfCls.getMethod("c", int.class, tabCls, boolean.class);
                 tkfUpdateMethod.setAccessible(true);
                 Log.i(TAG, "BrowserControls sync reflection ready (Law1 + Ltkf)");
@@ -14673,6 +14673,13 @@ public final class CouiBrowserUiEnhancer {
                     selectedCenterIndex = index;
                     dispatchNavAction(index + 1);
                 }
+
+                @Override
+                public void onBarShift() {
+                    if (blurController != null) {
+                        blurController.update();
+                    }
+                }
             });
 
             void setTabSwitcherMorphProgress(float m) {
@@ -15517,16 +15524,26 @@ public final class CouiBrowserUiEnhancer {
                 if (w > 0 && h > 0) {
                     float r = dpF(getContext(), cornerDp);
                     cardRect.set(0.5f, 0.5f, w - 0.5f, h - 0.5f);
+                    boolean viewBlur = (navBar != null && navBar.drawViewBackdropBlur(canvas, this, cardRect, r));
+                    boolean realBlur = viewBlur || ((navBar == null || !navBar.isInViewBackdropMode())
+                            && blurController != null && blurController.isBlurActive());
                     if (miuix) {
-                        bgPaint.setColor(MiuixStyle.surfaceContainer(isDark));
+                        if (realBlur) {
+                            bgPaint.setColor(isDark ? 0xC8202024 : 0xC8FFFFFF);
+                        } else {
+                            bgPaint.setColor(MiuixStyle.surfaceContainer(isDark));
+                        }
                         canvas.drawRoundRect(cardRect, r, r, bgPaint);
+                        if (realBlur) {
+                            rimPaint.setShader(null);
+                            rimPaint.setStrokeWidth(1.0f);
+                            rimPaint.setColor(isDark ? 0x22FFFFFF : 0x18000000);
+                            canvas.drawRoundRect(cardRect, r - 0.5f, r - 0.5f, rimPaint);
+                        }
                         super.onDraw(canvas);
                         return;
                     }
                     // Hardware-accelerated native COUI frosted blur + clean translucent glaze + 1px hairline
-                    boolean viewBlur = (navBar != null && navBar.drawViewBackdropBlur(canvas, this, cardRect, r));
-                    boolean realBlur = viewBlur || ((navBar == null || !navBar.isInViewBackdropMode())
-                            && blurController != null && blurController.isBlurActive());
                     if (realBlur) {
                         bgPaint.setColor(isDark ? 0xC4202024 : 0xC4FFFFFF);
                     } else {
@@ -15674,7 +15691,7 @@ public final class CouiBrowserUiEnhancer {
                     "VIJO", int.class, int.class, long.class, Object.class);
             sExtJniClickMethod.setAccessible(true);
 
-            Class<?> rf5Cls = Class.forName("lh5", false, cl);
+            Class<?> rf5Cls = Class.forName("nh5", false, cl);
             for (Method m : rf5Cls.getDeclaredMethods()) {
                 if ("a".equals(m.getName()) && m.getParameterTypes().length == 5
                         && Bitmap.class.isAssignableFrom(m.getReturnType())) {
@@ -16990,7 +17007,7 @@ public final class CouiBrowserUiEnhancer {
         synchronized (CouiBrowserUiEnhancer.class) {
             if (sTabCtxReflectInit) return;
             try {
-                Class<?> sn8 = Class.forName("sn8", false, cl);
+                Class<?> sn8 = Class.forName("un8", false, cl);
                 sKeyTitleId = sn8.getField("a").get(null);
                 sKeyTitle = sn8.getField("b").get(null);
                 sKeyMenuId = sn8.getField("p").get(null);
@@ -16998,7 +17015,7 @@ public final class CouiBrowserUiEnhancer {
                 sKeyEnabled = sn8.getField("v").get(null);
 
                 Class<?> pmCls = Class.forName("org.chromium.ui.modelutil.PropertyModel", false, cl);
-                Class<?> wgcCls = Class.forName("wgc", false, cl);
+                Class<?> wgcCls = Class.forName("ygc", false, cl);
                 sPmGetAllSet = pmCls.getMethod("j");
                 sPmGetInt = pmCls.getMethod("e", wgcCls);
                 sPmGetObj = pmCls.getMethod("h", wgcCls);

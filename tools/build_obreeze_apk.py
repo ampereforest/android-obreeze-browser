@@ -30,7 +30,7 @@ KEYSTORE_PATH = Path(os.environ.get("OBREEZE_KEYSTORE", ""))
 KEYSTORE_PASS_FILE = Path(os.environ.get("OBREEZE_KEYSTORE_PASS_FILE", ""))
 KEYSTORE_PASS_ENV = os.environ.get("OBREEZE_KEYSTORE_PASS", "")
 
-RELEASE = 6  # Raise with every release: Android only updates to a higher version code.
+RELEASE = 7  # Raise with every release: Android only updates to a higher version code.
 OLD_PKG = "io.github.jqssun.helium"
 NEW_PKG = "io.github.ampereforest.breeze"
 
@@ -392,7 +392,7 @@ def apply_all_159_smali_hooks(smali_root: Path):
         hooks_applied += 1
 
     # 1. Disable Material You DynamicColors globally (rz4.b()Z -> false)
-    apply("dex1/rz4.smali", lambda t: _replace_method(
+    apply("dex1/tz4.smali", lambda t: _replace_method(
         t,
         ".method public static b()Z",
         ".method public static b()Z\n    .registers 1\n    const/4 v0, 0x0\n    return v0\n.end method",
@@ -400,7 +400,7 @@ def apply_all_159_smali_hooks(smali_root: Path):
     ), "DynamicColors.isDynamicColorAvailable=false")
 
     # 2. Disable ChromeBaseAppCompatActivity.shouldApplyDynamicColors (li2.m1()Z -> false)
-    apply("dex1/li2.smali", lambda t: _replace_method(
+    apply("dex1/ki2.smali", lambda t: _replace_method(
         t,
         ".method public m1()Z",
         ".method public m1()Z\n    .registers 1\n    const/4 p0, 0x0\n    return p0\n.end method",
@@ -440,14 +440,14 @@ def apply_all_159_smali_hooks(smali_root: Path):
         t = _regex_sub_once(
             t,
             _ins_pat(
-                ".method public final f(Ldve;Z)Z",
+                ".method public final f(Lfve;Z)Z",
                 ".registers 12",
-                "iget-object v0, p0, Lbwe;->w:Landroid/widget/ImageView;",
+                "iget-object v0, p0, Ldwe;->w:Landroid/widget/ImageView;",
             ),
-            ".method public final f(Ldve;Z)Z\n"
+            ".method public final f(Lfve;Z)Z\n"
             "    .registers 13\n\n"
             "    move-object v9, p0\n\n"
-            "    iget-object v0, p0, Lbwe;->w:Landroid/widget/ImageView;",
+            "    iget-object v0, p0, Ldwe;->w:Landroid/widget/ImageView;",
             "bwe.f.top",
         )
         t = _regex_sub_once(
@@ -458,24 +458,24 @@ def apply_all_159_smali_hooks(smali_root: Path):
                 ".end method",
             ),
             ":goto_d8\n"
-            "    iget-object p0, v9, Lbwe;->s:Landroid/view/ViewGroup;\n\n"
-            "    iget-object p1, v9, Lbwe;->t:Landroid/view/ViewGroup;\n\n"
+            "    iget-object p0, v9, Ldwe;->s:Landroid/view/ViewGroup;\n\n"
+            "    iget-object p1, v9, Ldwe;->t:Landroid/view/ViewGroup;\n\n"
             "    invoke-static {p0, p1, v3, v2, v0}, Lorg/chromium/chrome/browser/coui/CouiBrowserUiEnhancer;->styleSonnerSnackbar(Landroid/view/View;Landroid/view/View;Landroid/widget/TextView;Landroid/widget/TextView;Landroid/widget/ImageView;)V\n\n"
             "    return v4\n"
             ".end method",
             "bwe.f.end",
         )
         return t
-    apply("dex2/bwe.smali", patch_bwe, "SnackbarView.Sonner")
+    apply("dex2/dwe.smali", patch_bwe, "SnackbarView.Sonner")
 
     # 5. ChromeTabbedActivity.onResume -> attachToBrowser
     apply("dex1/org/chromium/chrome/browser/ChromeTabbedActivity.smali", lambda t: _regex_sub_once(
         t,
         _ins_pat(
-            "invoke-super {p0}, Ltg2;->onResume()V",
+            "invoke-super {p0}, Lsg2;->onResume()V",
             ":try_end_a",
         ),
-        "invoke-super {p0}, Ltg2;->onResume()V\n\n"
+        "invoke-super {p0}, Lsg2;->onResume()V\n\n"
         "    invoke-static {p0}, Lorg/chromium/chrome/browser/coui/CouiBrowserUiEnhancer;->attachToBrowser(Landroid/app/Activity;)V\n"
         "    :try_end_a",
         "ChromeTabbedActivity.onResume",
@@ -497,12 +497,12 @@ def apply_all_159_smali_hooks(smali_root: Path):
         t = _regex_sub_once(
             t,
             _ins_pat(
-                "iput-boolean v4, v3, Lc01;->p:Z",
-                "invoke-static {v3, v0}, Lorg/chromium/chrome/browser/settings/SettingsActivity;->r1(Lc01;Lua6;)V",
+                "iput-boolean v4, v3, Lb01;->p:Z",
+                "invoke-static {v3, v0}, Lorg/chromium/chrome/browser/settings/SettingsActivity;->r1(Lb01;Lwa6;)V",
             ),
-            "iput-boolean v4, v3, Lc01;->p:Z\n\n"
+            "iput-boolean v4, v3, Lb01;->p:Z\n\n"
             "    invoke-static {p0}, Lorg/chromium/chrome/browser/coui/CouiBrowserUiEnhancer;->onSettingsBeforeForwardPush(Landroid/app/Activity;)V\n\n"
-            "    invoke-static {v3, v0}, Lorg/chromium/chrome/browser/settings/SettingsActivity;->r1(Lc01;Lua6;)V",
+            "    invoke-static {v3, v0}, Lorg/chromium/chrome/browser/settings/SettingsActivity;->r1(Lb01;Lwa6;)V",
             "SettingsActivity.onResume.push",
         )
         t = _regex_sub_once(
@@ -510,31 +510,31 @@ def apply_all_159_smali_hooks(smali_root: Path):
             _ins_pat(
                 ".method public final onDestroy()V",
                 ".registers 7",
-                "iget-object v0, p0, Lorg/chromium/chrome/browser/settings/SettingsActivity;->k0:Lupd;",
+                "iget-object v0, p0, Lorg/chromium/chrome/browser/settings/SettingsActivity;->k0:Lwpd;",
             ),
             ".method public final onDestroy()V\n"
             "    .registers 7\n\n"
             "    invoke-static {p0}, Lorg/chromium/chrome/browser/coui/CouiBrowserUiEnhancer;->onSettingsDestroyed(Landroid/app/Activity;)V\n\n"
-            "    iget-object v0, p0, Lorg/chromium/chrome/browser/settings/SettingsActivity;->k0:Lupd;",
+            "    iget-object v0, p0, Lorg/chromium/chrome/browser/settings/SettingsActivity;->k0:Lwpd;",
             "SettingsActivity.onDestroy",
         )
         t = _regex_sub_once(
             t,
             _ins_pat(
                 ":cond_74",
-                "invoke-virtual {p1}, Lec6;->X()V",
+                "invoke-virtual {p1}, Lgc6;->X()V",
             ),
             ":cond_74\n"
             "    invoke-static {p0}, Lorg/chromium/chrome/browser/coui/CouiBrowserUiEnhancer;->onSettingsBeforeBackwardPop(Landroid/app/Activity;)V\n\n"
-            "    invoke-virtual {p1}, Lec6;->X()V",
+            "    invoke-virtual {p1}, Lgc6;->X()V",
             "SettingsActivity.e",
         )
-        # NOTE: In Chromium 159, SettingsActivity.f()Z implements Lk8e;->f()Z (SettingsInTab host check)
+        # NOTE: In Chromium 159, SettingsActivity.f()Z implements Lm8e;->f()Z (SettingsInTab host check)
         # and MUST remain false (0x0) so sub-settings navigation opens properly inside SettingsActivity.
         t = _replace_method(
             t,
-            ".method public static r1(Lc01;Lua6;)V",
-            ".method public static r1(Lc01;Lua6;)V\n    .registers 2\n    return-void\n.end method",
+            ".method public static r1(Lb01;Lwa6;)V",
+            ".method public static r1(Lb01;Lwa6;)V\n    .registers 2\n    return-void\n.end method",
             "SettingsActivity.r1",
         )
         return t
@@ -559,11 +559,11 @@ def apply_all_159_smali_hooks(smali_root: Path):
     apply("dex1/org/chromium/chrome/browser/settings/MultiColumnSettings.smali", lambda t: _regex_sub_once(
         t,
         _ins_pat(
-            "invoke-virtual {v0}, Lec6;->T()Z",
+            "invoke-virtual {v0}, Lgc6;->T()Z",
             "move-result v0",
             "if-nez v0, :cond_63",
         ),
-        "invoke-virtual {v0}, Lec6;->T()Z\n\n"
+        "invoke-virtual {v0}, Lgc6;->T()Z\n\n"
         "    move-result v0\n\n"
         "    if-nez v0, :cond_63\n\n"
         "    invoke-static {p0}, Lorg/chromium/chrome/browser/coui/CouiBrowserUiEnhancer;->onMultiColumnSettingsBeforePush(Ljava/lang/Object;)V",
@@ -571,7 +571,7 @@ def apply_all_159_smali_hooks(smali_root: Path):
     ), "MultiColumnSettings.X1")
 
     # 9. PreferenceHeaderFragmentCompat (p7c.w) -> onMultiColumnSettingsBeforePush + clear 0x1003 fade
-    apply("dex1/p7c.smali", lambda t: _regex_sub_once(
+    apply("dex1/r7c.smali", lambda t: _regex_sub_once(
         t,
         _ins_pat(
             "const/16 v1, 0x1003",
@@ -591,34 +591,34 @@ def apply_all_159_smali_hooks(smali_root: Path):
             t,
             _ins_pat(
                 "const/high16 v0, 0x3f800000    # 1.0f",
-                "invoke-virtual {p0, v0}, Lbue;->s(F)Z",
+                "invoke-virtual {p0, v0}, Ldue;->s(F)Z",
             ),
             "const/4 v0, 0x0\n\n"
             "    invoke-static {p0, v0}, Lorg/chromium/chrome/browser/coui/CouiBrowserUiEnhancer;->onSlidingPaneBeforeSlide(Landroid/view/View;Z)V\n\n"
             "    const/high16 v0, 0x3f800000    # 1.0f\n\n"
-            "    invoke-virtual {p0, v0}, Lbue;->s(F)Z",
+            "    invoke-virtual {p0, v0}, Ldue;->s(F)Z",
             "bue.c",
         )
         t = _regex_sub_once(
             t,
             _ins_pat(
                 "const/4 v0, 0x0",
-                "invoke-virtual {p0, v0}, Lbue;->s(F)Z",
+                "invoke-virtual {p0, v0}, Ldue;->s(F)Z",
             ),
             "const/4 v0, 0x1\n\n"
             "    invoke-static {p0, v0}, Lorg/chromium/chrome/browser/coui/CouiBrowserUiEnhancer;->onSlidingPaneBeforeSlide(Landroid/view/View;Z)V\n\n"
             "    const/4 v0, 0x0\n\n"
-            "    invoke-virtual {p0, v0}, Lbue;->s(F)Z",
+            "    invoke-virtual {p0, v0}, Ldue;->s(F)Z",
             "bue.n",
         )
         t = _regex_sub_once(
             t,
             _ins_pat(
-                "invoke-virtual {v2, p1, v3, v1, v1}, Lzci;->k(IIII)Z",
+                "invoke-virtual {v2, p1, v3, v1, v1}, Lbdi;->k(IIII)Z",
                 "move-result p1",
             ),
             "move v4, p1\n\n"
-            "    invoke-virtual {v2, p1, v3, v1, v1}, Lzci;->k(IIII)Z\n\n"
+            "    invoke-virtual {v2, p1, v3, v1, v1}, Lbdi;->k(IIII)Z\n\n"
             "    move-result p1\n\n"
             "    if-eqz p1, :cond_coui_nosnap\n\n"
             "    invoke-static {p0, v2, v4}, Lorg/chromium/chrome/browser/coui/CouiBrowserUiEnhancer;->trySnapSlidingPaneImmediate(Landroid/view/View;Ljava/lang/Object;I)Z\n\n"
@@ -630,7 +630,7 @@ def apply_all_159_smali_hooks(smali_root: Path):
             "bue.s",
         )
         return t
-    apply("dex1/bue.smali", patch_bue, "SlidingPaneLayout")
+    apply("dex1/due.smali", patch_bue, "SlidingPaneLayout")
 
     # 11. FragmentManager OnBackPressedCallback (pb6.f & pb6.h)
     def patch_pb6(t):
@@ -638,23 +638,23 @@ def apply_all_159_smali_hooks(smali_root: Path):
             t,
             _ins_pat(
                 "if-eqz v0, :cond_bb",
-                "invoke-virtual {p0}, Lec6;->Z()Z",
+                "invoke-virtual {p0}, Lgc6;->Z()Z",
             ),
             "if-eqz v0, :cond_bb\n\n"
             "    invoke-static {p0}, Lorg/chromium/chrome/browser/coui/CouiBrowserUiEnhancer;->onFragmentManagerBeforeBackPop(Ljava/lang/Object;)V\n\n"
-            "    invoke-virtual {p0}, Lec6;->Z()Z",
+            "    invoke-virtual {p0}, Lgc6;->Z()Z",
             "pb6.f",
         )
         t = _regex_sub_once(
             t,
             _ins_pat(
-                ".method public final h(Lpz0;)V",
+                ".method public final h(Loz0;)V",
                 ".registers 3",
-                "iget-object p0, p0, Lpb6;->u:Lec6;",
+                "iget-object p0, p0, Lrb6;->u:Lgc6;",
             ),
-            ".method public final h(Lpz0;)V\n"
+            ".method public final h(Loz0;)V\n"
             "    .registers 3\n\n"
-            "    iget-object p0, p0, Lpb6;->u:Lec6;\n\n"
+            "    iget-object p0, p0, Lrb6;->u:Lgc6;\n\n"
             "    invoke-static {p0}, Lorg/chromium/chrome/browser/coui/CouiBrowserUiEnhancer;->shouldBypassFragmentPredictiveBack(Ljava/lang/Object;)Z\n\n"
             "    move-result v0\n\n"
             "    if-eqz v0, :cond_coui_pb_ok\n\n"
@@ -663,19 +663,19 @@ def apply_all_159_smali_hooks(smali_root: Path):
             "pb6.h",
         )
         return t
-    apply("dex1/pb6.smali", patch_pb6, "pb6")
+    apply("dex1/rb6.smali", patch_pb6, "pb6")
 
     # 12. WideDisplayPadding (wri.e) -> clear stock divider and return-void
-    apply("dex1/wri.smali", lambda t: _replace_method(
+    apply("dex1/asi.smali", lambda t: _replace_method(
         t,
-        ".method public final e(Lec6;Lua6;Landroid/view/View;)V",
-        ".method public final e(Lec6;Lua6;Landroid/view/View;)V\n"
+        ".method public final e(Lgc6;Lwa6;Landroid/view/View;)V",
+        ".method public final e(Lgc6;Lwa6;Landroid/view/View;)V\n"
         "    .registers 5\n\n"
-        "    instance-of v0, p2, Le7c;\n"
+        "    instance-of v0, p2, Lg7c;\n"
         "    if-eqz v0, :cond_ret\n"
-        "    check-cast p2, Le7c;\n"
+        "    check-cast p2, Lg7c;\n"
         "    const/4 v0, 0x0\n"
-        "    invoke-virtual {p2, v0}, Le7c;->U1(Landroid/graphics/drawable/Drawable;)V\n"
+        "    invoke-virtual {p2, v0}, Lg7c;->U1(Landroid/graphics/drawable/Drawable;)V\n"
         "    :cond_ret\n"
         "    return-void\n"
         ".end method",
@@ -690,7 +690,7 @@ def apply_all_159_smali_hooks(smali_root: Path):
             ".method public final L(Landroid/view/View;Z)V\n"
             "    .registers 4\n"
             "    if-eqz p1, :cond_ret\n"
-            "    iget-byte v0, p0, Lrae;->D:B\n"
+            "    iget-byte v0, p0, Ltae;->D:B\n"
             "    if-nez v0, :cond_ret\n"
             "    const/4 v0, 0x0\n"
             "    invoke-virtual {p1, v0}, Landroid/view/View;->setVisibility(I)V\n"
@@ -704,12 +704,12 @@ def apply_all_159_smali_hooks(smali_root: Path):
             ".method public final Q()V",
             ".method public final Q()V\n"
             "    .registers 3\n"
-            "    iget-boolean v0, p0, Lrae;->F:Z\n"
+            "    iget-boolean v0, p0, Ltae;->F:Z\n"
             "    if-nez v0, :cond_ret\n"
-            "    iget-byte v0, p0, Lrae;->D:B\n"
+            "    iget-byte v0, p0, Ltae;->D:B\n"
             "    if-nez v0, :cond_ret\n"
             "    const v0, 0x7f010b48\n"
-            "    invoke-virtual {p0, v0}, Lrae;->n(I)Landroid/view/View;\n"
+            "    invoke-virtual {p0, v0}, Ltae;->n(I)Landroid/view/View;\n"
             "    move-result-object v0\n"
             "    if-eqz v0, :cond_ret\n"
             "    const/4 v1, 0x0\n"
@@ -722,12 +722,12 @@ def apply_all_159_smali_hooks(smali_root: Path):
         t = _regex_sub_once(
             t,
             _ins_pat(
-                "iget-boolean v1, p0, Lrae;->F:Z",
+                "iget-boolean v1, p0, Ltae;->F:Z",
                 "const/4 v2, 0x0",
                 "if-eqz v1, :cond_2f",
                 "invoke-virtual {v0, v2}, Landroid/view/View;->setVisibility(I)V",
             ),
-            "iget-boolean v1, p0, Lrae;->F:Z\n\n"
+            "iget-boolean v1, p0, Ltae;->F:Z\n\n"
             "    const/4 v2, 0x0\n\n"
             "    if-eqz v0, :cond_2f\n\n"
             "    invoke-virtual {v0, v2}, Landroid/view/View;->setVisibility(I)V\n\n"
@@ -735,21 +735,21 @@ def apply_all_159_smali_hooks(smali_root: Path):
             "rae.l",
         )
         return t
-    apply("dex1/rae.smali", patch_rae, "SettingsSearchCoordinator")
+    apply("dex1/tae.smali", patch_rae, "SettingsSearchCoordinator")
 
     # 14. ContainmentStylingController (vc3.<init> + vc3.a)
     def patch_vc3(t):
         t = _regex_sub_once(
             t,
             _ins_pat(
-                "invoke-static {p1, v0, v1}, Lk49;->c(Landroid/content/Context;ILjava/lang/String;)I",
+                "invoke-static {p1, v0, v1}, Lm49;->c(Landroid/content/Context;ILjava/lang/String;)I",
                 "move-result p1",
-                "iput p1, p0, Lvc3;->h:I",
+                "iput p1, p0, Luc3;->h:I",
                 "return-void",
             ),
-            "invoke-static {p1, v0, v1}, Lk49;->c(Landroid/content/Context;ILjava/lang/String;)I\n\n"
+            "invoke-static {p1, v0, v1}, Lm49;->c(Landroid/content/Context;ILjava/lang/String;)I\n\n"
             "    move-result v0\n\n"
-            "    iput v0, p0, Lvc3;->h:I\n\n"
+            "    iput v0, p0, Luc3;->h:I\n\n"
             "    invoke-static {p0, p1}, Lorg/chromium/chrome/browser/coui/CouiBrowserUiEnhancer;->onContainmentControllerInit(Ljava/lang/Object;Landroid/content/Context;)V\n\n"
             "    return-void",
             "vc3.init",
@@ -758,15 +758,15 @@ def apply_all_159_smali_hooks(smali_root: Path):
             t,
             _ins_pat(
                 "if-ne v0, v1, :cond_9",
-                "iget v0, p0, Lvc3;->h:I",
+                "iget v0, p0, Luc3;->h:I",
                 ":cond_9",
             ),
-            "iget v0, p0, Lvc3;->h:I\n"
+            "iget v0, p0, Luc3;->h:I\n"
             "    :cond_9",
             "vc3.a",
         )
         return t
-    apply("dex2/vc3.smali", patch_vc3, "ContainmentStylingController")
+    apply("dex2/uc3.smali", patch_vc3, "ContainmentStylingController")
 
     # 15. ContainmentItemDecoration (wc3) -> add i(Canvas, RecyclerView)
     def patch_wc3(t):
@@ -778,7 +778,7 @@ def apply_all_159_smali_hooks(smali_root: Path):
             ".end method\n"
         )
         return t + addition
-    apply("dex2/wc3.smali", patch_wc3, "ContainmentItemDecoration")
+    apply("dex2/vc3.smali", patch_wc3, "ContainmentItemDecoration")
 
     # 16. ToolbarPhone (A0, B0, t0, dispatchDraw)
     def patch_toolbar_phone(t):
@@ -796,7 +796,7 @@ def apply_all_159_smali_hooks(smali_root: Path):
         )
         t = _regex_sub_once(
             t,
-            _ins_pat("invoke-virtual {v0, p1}, Ljr8;->draw(Landroid/graphics/Canvas;)V"),
+            _ins_pat("invoke-virtual {v0, p1}, Llr8;->draw(Landroid/graphics/Canvas;)V"),
             "nop",
             "ToolbarPhone.t0.jr8",
         )
@@ -862,7 +862,7 @@ def apply_all_159_smali_hooks(smali_root: Path):
     ), "UrlBarApi26.o")
 
     # 20. TopToolbarSceneLayer (tih.d) -> zero bg color v7, url bar color v9, show_shadow v14, visible v15
-    apply("dex2/tih.smali", lambda t: _regex_sub_once(
+    apply("dex2/vih.smali", lambda t: _regex_sub_once(
         t,
         _ins_pat(
             "check-cast v13, Lorg/chromium/cc/input/OffsetTag;",
@@ -878,7 +878,7 @@ def apply_all_159_smali_hooks(smali_root: Path):
     ), "TopToolbarSceneLayer")
 
     # 21. EdgeToEdgeLayout (d25.c) -> onEdgeToEdgePadding
-    apply("dex2/d25.smali", lambda t: _regex_sub_once(
+    apply("dex2/f25.smali", lambda t: _regex_sub_once(
         t,
         _ins_pat("invoke-virtual {p0, v2, v6, v7, p1}, Landroid/view/View;->setPadding(IIII)V"),
         "invoke-static {p0, v2, v6, v7, p1}, Lorg/chromium/chrome/browser/coui/CouiBrowserUiEnhancer;->onEdgeToEdgePadding(Landroid/view/View;IIII)V",
@@ -886,30 +886,30 @@ def apply_all_159_smali_hooks(smali_root: Path):
     ), "EdgeToEdgeLayout")
 
     # 22. EdgeToEdgeSystemBarColorHelper (l25.m) -> overrideEdgeToEdgeStatusBarFill
-    apply("dex2/l25.smali", lambda t: _regex_sub_once(
+    apply("dex2/n25.smali", lambda t: _regex_sub_once(
         t,
         _ins_pat(
-            "iget v2, p0, Ll61;->r:I",
-            "invoke-interface {v1, v2}, Lylf;->z0(I)V",
+            "iget v2, p0, Lk61;->r:I",
+            "invoke-interface {v1, v2}, Lamf;->z0(I)V",
         ),
-        "iget v2, p0, Ll61;->r:I\n\n"
-        "    iget-object v4, p0, Ll25;->x:Landroid/view/Window;\n\n"
+        "iget v2, p0, Lk61;->r:I\n\n"
+        "    iget-object v4, p0, Ln25;->x:Landroid/view/Window;\n\n"
         "    invoke-static {v4, v2}, Lorg/chromium/chrome/browser/coui/CouiBrowserUiEnhancer;->overrideEdgeToEdgeStatusBarFill(Landroid/view/Window;I)I\n\n"
         "    move-result v2\n\n"
         "    const/4 v4, 0x0\n\n"
-        "    invoke-interface {v1, v2}, Lylf;->z0(I)V",
+        "    invoke-interface {v1, v2}, Lamf;->z0(I)V",
         "l25.m",
     ), "EdgeToEdgeSystemBarColorHelper")
 
     # 23. StatusBarColorController (z6f.i) -> overrideStatusBarColor
-    apply("dex2/z6f.smali", lambda t: _regex_sub_once(
+    apply("dex2/b7f.smali", lambda t: _regex_sub_once(
         t,
         _ins_pat(
-            ".method public static i(Ll25;Landroid/app/Activity;IZI)V",
+            ".method public static i(Ln25;Landroid/app/Activity;IZI)V",
             ".registers 9",
             "invoke-virtual {p1}, Landroid/app/Activity;->getWindow()Landroid/view/Window;",
         ),
-        ".method public static i(Ll25;Landroid/app/Activity;IZI)V\n"
+        ".method public static i(Ln25;Landroid/app/Activity;IZI)V\n"
         "    .registers 9\n\n"
         "    invoke-static {p1, p2}, Lorg/chromium/chrome/browser/coui/CouiBrowserUiEnhancer;->overrideStatusBarColor(Landroid/app/Activity;I)I\n\n"
         "    move-result p2\n\n"
@@ -918,7 +918,7 @@ def apply_all_159_smali_hooks(smali_root: Path):
     ), "StatusBarColorController")
 
     # 24. ThemeUtils (ioa.a) -> getBrandedColorScheme
-    apply("dex1/ioa.smali", lambda t: _replace_method(
+    apply("dex1/koa.smali", lambda t: _replace_method(
         t,
         ".method public static a(Landroid/content/Context;IZ)I",
         ".method public static a(Landroid/content/Context;IZ)I\n"
@@ -935,18 +935,18 @@ def apply_all_159_smali_hooks(smali_root: Path):
         t = _regex_sub_once(
             t,
             _ins_pat(
-                "invoke-virtual {p0}, Law1;->b()I",
+                "invoke-virtual {p0}, Lzv1;->b()I",
                 "move-result v4",
                 "int-to-float v4, v4",
                 "invoke-virtual {v3, v4}, Landroid/view/View;->setTranslationY(F)V",
                 ":cond_24",
             ),
-            "invoke-virtual {p0}, Law1;->b()I\n\n"
+            "invoke-virtual {p0}, Lzv1;->b()I\n\n"
             "    move-result v4\n\n"
             "    nop\n\n"
             "    :cond_24\n"
-            "    iget-object v3, p0, Law1;->x:Lorg/chromium/chrome/browser/toolbar/top/ToolbarControlContainer;\n\n"
-            "    invoke-virtual {p0}, Law1;->b()I\n\n"
+            "    iget-object v3, p0, Lzv1;->x:Lorg/chromium/chrome/browser/toolbar/top/ToolbarControlContainer;\n\n"
+            "    invoke-virtual {p0}, Lzv1;->b()I\n\n"
             "    move-result v4\n\n"
             "    invoke-static {p0, v3, v4}, Lorg/chromium/chrome/browser/coui/CouiBrowserUiEnhancer;->onBrowserControlsOffset(Ljava/lang/Object;Landroid/view/View;I)V",
             "aw1.y",
@@ -954,33 +954,33 @@ def apply_all_159_smali_hooks(smali_root: Path):
         t = _regex_sub_once(
             t,
             _ins_pat(
-                "iget-boolean v0, p0, Law1;->S:Z",
+                "iget-boolean v0, p0, Lzv1;->S:Z",
                 "const/4 v2, 0x1",
                 "if-eqz v0, :cond_14",
             ),
             "const/4 v1, 0x1\n\n"
             "    return v1\n\n"
-            "    iget-boolean v0, p0, Law1;->S:Z\n\n"
+            "    iget-boolean v0, p0, Lzv1;->S:Z\n\n"
             "    const/4 v2, 0x1\n\n"
             "    if-eqz v0, :cond_14",
             "aw1.G",
         )
         return t
-    apply("dex1/aw1.smali", patch_aw1, "BrowserControlsManager")
+    apply("dex1/zv1.smali", patch_aw1, "BrowserControlsManager")
 
     # 26. TabBrowserControlsConstraintsHelper (gpf.a) -> adjustBrowserControlsConstraints
-    apply("dex1/gpf.smali", lambda t: _replace_method(
+    apply("dex1/ipf.smali", lambda t: _replace_method(
         t,
         ".method public final a()I",
         ".method public final a()I\n"
         "    .registers 3\n"
-        "    iget-object v0, p0, Lgpf;->r:Lorg/chromium/chrome/browser/tab/TabImpl;\n"
-        "    iget-object v1, p0, Lgpf;->t:Liw1;\n"
+        "    iget-object v0, p0, Lipf;->r:Lorg/chromium/chrome/browser/tab/TabImpl;\n"
+        "    iget-object v1, p0, Lipf;->t:Lhw1;\n"
         "    if-nez v1, :cond_nonnull\n"
         "    const/4 v1, 0x3\n"
         "    goto :goto_adj\n"
         "    :cond_nonnull\n"
-        "    invoke-virtual {v1}, Liw1;->t()Ljava/lang/Integer;\n"
+        "    invoke-virtual {v1}, Lhw1;->t()Ljava/lang/Integer;\n"
         "    move-result-object v1\n"
         "    if-nez v1, :cond_int\n"
         "    const/4 v1, 0x3\n"
@@ -1001,16 +1001,16 @@ def apply_all_159_smali_hooks(smali_root: Path):
         t = _regex_sub_once(
             t,
             _ins_pat(
-                "invoke-interface {v0, v4, v5, v6, v3}, Lcdi;->onScrollChanged(IIII)V",
-                "iget-object v0, v2, Lorg/chromium/content/browser/webcontents/WebContentsImpl;->z:Lx1d;",
+                "invoke-interface {v0, v4, v5, v6, v3}, Ledi;->onScrollChanged(IIII)V",
+                "iget-object v0, v2, Lorg/chromium/content/browser/webcontents/WebContentsImpl;->z:Lz1d;",
             ),
-            "invoke-interface {v0, v4, v5, v6, v3}, Lcdi;->onScrollChanged(IIII)V\n\n"
+            "invoke-interface {v0, v4, v5, v6, v3}, Ledi;->onScrollChanged(IIII)V\n\n"
             "    iget-object v0, p0, Lorg/chromium/content/browser/GestureListenerManagerImpl;->w:Lorg/chromium/ui/base/ViewAndroidDelegate;\n\n"
             "    if-eqz v0, :cond_coui_sc\n\n"
             "    iget-object v0, v0, Lorg/chromium/ui/base/ViewAndroidDelegate;->b:Landroid/widget/FrameLayout;\n\n"
             "    invoke-static {v0, v5, v3}, Lorg/chromium/chrome/browser/coui/CouiBrowserUiEnhancer;->onWebScrollChanged(Landroid/view/View;II)V\n\n"
             "    :cond_coui_sc\n"
-            "    iget-object v0, v2, Lorg/chromium/content/browser/webcontents/WebContentsImpl;->z:Lx1d;",
+            "    iget-object v0, v2, Lorg/chromium/content/browser/webcontents/WebContentsImpl;->z:Lz1d;",
             "glm.e",
         )
         t = _regex_sub_once(
@@ -1029,7 +1029,7 @@ def apply_all_159_smali_hooks(smali_root: Path):
             _ins_pat(
                 ".method public final onScrollBegin(Z)V",
                 ".registers 4",
-                "iget-object v0, p0, Lorg/chromium/content/browser/GestureListenerManagerImpl;->t:Ljka;",
+                "iget-object v0, p0, Lorg/chromium/content/browser/GestureListenerManagerImpl;->t:Llka;",
             ),
             ".method public final onScrollBegin(Z)V\n"
             "    .registers 4\n\n"
@@ -1038,7 +1038,7 @@ def apply_all_159_smali_hooks(smali_root: Path):
             "    iget-object v0, v0, Lorg/chromium/ui/base/ViewAndroidDelegate;->b:Landroid/widget/FrameLayout;\n\n"
             "    invoke-static {v0, p1}, Lorg/chromium/chrome/browser/coui/CouiBrowserUiEnhancer;->onWebScrollBegin(Landroid/view/View;Z)V\n\n"
             "    :cond_coui_sb\n"
-            "    iget-object v0, p0, Lorg/chromium/content/browser/GestureListenerManagerImpl;->t:Ljka;",
+            "    iget-object v0, p0, Lorg/chromium/content/browser/GestureListenerManagerImpl;->t:Llka;",
             "glm.onScrollBegin",
         )
         t = _regex_sub_once(
@@ -1046,7 +1046,7 @@ def apply_all_159_smali_hooks(smali_root: Path):
             _ins_pat(
                 ".method public final updateOnTouchDown()V",
                 ".registers 2",
-                "iget-object p0, p0, Lorg/chromium/content/browser/GestureListenerManagerImpl;->t:Ljka;",
+                "iget-object p0, p0, Lorg/chromium/content/browser/GestureListenerManagerImpl;->t:Llka;",
             ),
             ".method public final updateOnTouchDown()V\n"
             "    .registers 2\n\n"
@@ -1055,7 +1055,7 @@ def apply_all_159_smali_hooks(smali_root: Path):
             "    iget-object v0, v0, Lorg/chromium/ui/base/ViewAndroidDelegate;->b:Landroid/widget/FrameLayout;\n\n"
             "    invoke-static {v0}, Lorg/chromium/chrome/browser/coui/CouiBrowserUiEnhancer;->onWebTouchDown(Landroid/view/View;)V\n\n"
             "    :cond_coui_td\n"
-            "    iget-object p0, p0, Lorg/chromium/content/browser/GestureListenerManagerImpl;->t:Ljka;",
+            "    iget-object p0, p0, Lorg/chromium/content/browser/GestureListenerManagerImpl;->t:Llka;",
             "glm.updateOnTouchDown",
         )
         t = _regex_sub_once(
@@ -1063,7 +1063,7 @@ def apply_all_159_smali_hooks(smali_root: Path):
             _ins_pat(
                 ".method public final updateOnTouchUp()V",
                 ".registers 2",
-                "iget-object p0, p0, Lorg/chromium/content/browser/GestureListenerManagerImpl;->t:Ljka;",
+                "iget-object p0, p0, Lorg/chromium/content/browser/GestureListenerManagerImpl;->t:Llka;",
             ),
             ".method public final updateOnTouchUp()V\n"
             "    .registers 2\n\n"
@@ -1072,7 +1072,7 @@ def apply_all_159_smali_hooks(smali_root: Path):
             "    iget-object v0, v0, Lorg/chromium/ui/base/ViewAndroidDelegate;->b:Landroid/widget/FrameLayout;\n\n"
             "    invoke-static {v0}, Lorg/chromium/chrome/browser/coui/CouiBrowserUiEnhancer;->onWebTouchUp(Landroid/view/View;)V\n\n"
             "    :cond_coui_tu\n"
-            "    iget-object p0, p0, Lorg/chromium/content/browser/GestureListenerManagerImpl;->t:Ljka;",
+            "    iget-object p0, p0, Lorg/chromium/content/browser/GestureListenerManagerImpl;->t:Llka;",
             "glm.updateOnTouchUp",
         )
         return t
@@ -1083,10 +1083,10 @@ def apply_all_159_smali_hooks(smali_root: Path):
         t = _regex_sub_once(
             t,
             _ins_pat(
-                "iput-object p5, p0, Lorg/chromium/chrome/browser/tab_ui/TabContentManager;->i:Loqg;",
+                "iput-object p5, p0, Lorg/chromium/chrome/browser/tab_ui/TabContentManager;->i:Lqqg;",
                 'const-string p2, "thumbnails"',
             ),
-            "iput-object p5, p0, Lorg/chromium/chrome/browser/tab_ui/TabContentManager;->i:Loqg;\n\n"
+            "iput-object p5, p0, Lorg/chromium/chrome/browser/tab_ui/TabContentManager;->i:Lqqg;\n\n"
             "    invoke-static {p0}, Lorg/chromium/chrome/browser/coui/CouiBrowserUiEnhancer;->onTabContentManagerCreated(Ljava/lang/Object;)V\n\n"
             '    const-string p2, "thumbnails"',
             "tcm.init",
@@ -1094,11 +1094,11 @@ def apply_all_159_smali_hooks(smali_root: Path):
         t = _regex_sub_once(
             t,
             _ins_pat(
-                "invoke-interface {v3}, Lt28;->d()Z",
+                "invoke-interface {v3}, Lv28;->d()Z",
                 "move-result v3",
                 "if-eqz v3, :cond_ea",
             ),
-            "invoke-interface {v3}, Lt28;->d()Z\n\n"
+            "invoke-interface {v3}, Lv28;->d()Z\n\n"
             "    move-result v3\n\n"
             "    invoke-static {p1, v3}, Lorg/chromium/chrome/browser/coui/CouiBrowserUiEnhancer;->shouldForceNativeThumbnailCapture(Ljava/lang/Object;Z)Z\n\n"
             "    move-result v3\n\n"
@@ -1123,7 +1123,7 @@ def apply_all_159_smali_hooks(smali_root: Path):
     apply("dex1/org/chromium/chrome/browser/tab_ui/TabContentManager.smali", patch_tcm, "TabContentManager")
 
     # 29. HubFullscreenRect (tmg.run) — right after round(v1), before if-nez v8 clobbers v2
-    apply("dex1/tmg.smali", lambda t: _regex_sub_once(
+    apply("dex1/vmg.smali", lambda t: _regex_sub_once(
         t,
         _ins_pat(
             "invoke-virtual {v13, v1}, Landroid/graphics/RectF;->round(Landroid/graphics/Rect;)V",
@@ -1136,13 +1136,13 @@ def apply_all_159_smali_hooks(smali_root: Path):
     ), "HubFullscreenRect")
 
     # 30. TabOverflowMenuCoordinator (ldg.j) -> tryShowCouiTabContextMenu
-    apply("dex1/ldg.smali", lambda t: _regex_sub_once(
+    apply("dex1/ndg.smali", lambda t: _regex_sub_once(
         t,
         _ins_pat(
-            "invoke-virtual {v5, v8, v9, v4}, Lh07;->g(Laz8;Laz8;Ljava/lang/Runnable;)V",
+            "invoke-virtual {v5, v8, v9, v4}, Lj07;->g(Lcz8;Lcz8;Ljava/lang/Runnable;)V",
             "if-eqz v15, :cond_57",
         ),
-        "invoke-virtual {v5, v8, v9, v4}, Lh07;->g(Laz8;Laz8;Ljava/lang/Runnable;)V\n\n"
+        "invoke-virtual {v5, v8, v9, v4}, Lj07;->g(Lcz8;Lcz8;Ljava/lang/Runnable;)V\n\n"
         "    invoke-static {v15, v2, v9, v0, v11}, Lorg/chromium/chrome/browser/coui/CouiBrowserUiEnhancer;->tryShowCouiTabContextMenu(Landroid/app/Activity;Ljava/lang/Object;Ljava/lang/Object;Ljava/lang/Object;Ljava/lang/Object;)Z\n\n"
         "    move-result v6\n\n"
         "    if-eqz v6, :cond_coui_tcm\n\n"
@@ -1159,41 +1159,41 @@ def apply_all_159_smali_hooks(smali_root: Path):
             _ins_pat(
                 ".method public final h()V",
                 ".registers 12",
-                "iget-object v0, p0, Lki5;->t:Laz8;",
+                "iget-object v0, p0, Lmi5;->t:Lcz8;",
             ),
             ".method public final h()V\n"
             "    .registers 12\n\n"
             "    invoke-static {p0}, Lorg/chromium/chrome/browser/coui/CouiBrowserUiEnhancer;->registerExtensionMediator(Ljava/lang/Object;)V\n\n"
-            "    iget-object v0, p0, Lki5;->t:Laz8;",
+            "    iget-object v0, p0, Lmi5;->t:Lcz8;",
             "ki5.h",
         )
         t = _regex_sub_once(
             t,
             _ins_pat(
                 'const-string p1, "RecyclerViewDelegate.requestLayoutWithViewUtils()"',
-                "invoke-static {p0, p1}, Ltgi;->j(Landroid/view/View;Ljava/lang/String;)V",
+                "invoke-static {p0, p1}, Lvgi;->j(Landroid/view/View;Ljava/lang/String;)V",
                 "return-void",
             ),
             'const-string p1, "RecyclerViewDelegate.requestLayoutWithViewUtils()"\n\n'
-            "    invoke-static {p0, p1}, Ltgi;->j(Landroid/view/View;Ljava/lang/String;)V\n\n"
+            "    invoke-static {p0, p1}, Lvgi;->j(Landroid/view/View;Ljava/lang/String;)V\n\n"
             "    invoke-static {p0}, Lorg/chromium/chrome/browser/coui/CouiBrowserUiEnhancer;->onExtensionActionListQueued(Landroid/view/View;)V\n\n"
             "    return-void",
             "ki5.j",
         )
         return t
-    apply("dex2/ki5.smali", patch_ki5, "ExtensionActionListMediator")
+    apply("dex2/mi5.smali", patch_ki5, "ExtensionActionListMediator")
 
     # 32. ExtensionActionPopup anchor (bi5.run) -> resolveExtensionPopupAnchor right after :cond_4e
-    apply("dex2/bi5.smali", lambda t: _regex_sub_once(
+    apply("dex2/di5.smali", lambda t: _regex_sub_once(
         t,
         _ins_pat(
             ":cond_4e",
-            "iget-object v0, v1, Lki5;->x:Ltj2;",
+            "iget-object v0, v1, Lmi5;->x:Lsj2;",
         ),
         ":cond_4e\n"
         "    invoke-static {v5, v3}, Lorg/chromium/chrome/browser/coui/CouiBrowserUiEnhancer;->resolveExtensionPopupAnchor(Landroid/view/View;Ljava/lang/String;)Landroid/view/View;\n\n"
         "    move-result-object v5\n\n"
-        "    iget-object v0, v1, Lki5;->x:Ltj2;",
+        "    iget-object v0, v1, Lmi5;->x:Lsj2;",
         "bi5.run",
     ), "ExtensionActionPopupAnchor")
 
@@ -1284,11 +1284,11 @@ def apply_all_159_smali_hooks(smali_root: Path):
         t = _regex_sub_once(
             t,
             _ins_pat(
-                "iput-object v1, v0, Lyf3;->O:Luv4;",
+                "iput-object v1, v0, Lyf3;->O:Lwv4;",
                 ":cond_19f",
                 "return-void",
             ),
-            "iput-object v1, v0, Lyf3;->O:Luv4;\n\n"
+            "iput-object v1, v0, Lyf3;->O:Lwv4;\n\n"
             "    :cond_19f\n"
             "    iget-object v1, v0, Lyf3;->E:Landroid/view/View;\n\n"
             "    iget-object v2, v0, Lyf3;->M:Landroid/view/View;\n\n"
@@ -1364,29 +1364,29 @@ def apply_all_159_smali_hooks(smali_root: Path):
             t,
             _ins_pat(
                 "if-nez v0, :cond_1a3",
-                "invoke-virtual {p0}, Lpd0;->a()V",
+                "invoke-virtual {p0}, Lod0;->a()V",
                 ":cond_1a3",
                 "return-void",
             ),
             "if-nez v0, :cond_1a3\n\n"
-            "    invoke-virtual {p0}, Lpd0;->a()V\n\n"
+            "    invoke-virtual {p0}, Lod0;->a()V\n\n"
             "    :cond_1a3\n"
             "    invoke-static {p0, v1}, Lorg/chromium/chrome/browser/coui/CouiDownloadAndArchiveEnhancer;->enhanceArchivedTabsDialog(Ljava/lang/Object;Landroid/view/View;)V\n\n"
             "    return-void",
             "pd0.g",
         )
-    apply("dex1/pd0.smali", patch_pd0, "ArchivedTabsDialog")
+    apply("dex1/od0.smali", patch_pd0, "ArchivedTabsDialog")
 
     # 40. DownloadActivity.s1 -> COUI Downloads page canvas, Fluent toolbar icons & rounded thumbnails
     def patch_download_act(t):
         return _regex_sub_once(
             t,
             _ins_pat(
-                "iget-object v0, v0, Lxs4;->i:Landroid/widget/FrameLayout;",
-                "invoke-virtual {p0, v0}, Lgve;->setContentView(Landroid/view/View;)V",
+                "iget-object v0, v0, Lzs4;->i:Landroid/widget/FrameLayout;",
+                "invoke-virtual {p0, v0}, Live;->setContentView(Landroid/view/View;)V",
             ),
-            "iget-object v0, v0, Lxs4;->i:Landroid/widget/FrameLayout;\n\n"
-            "    invoke-virtual {p0, v0}, Lgve;->setContentView(Landroid/view/View;)V\n\n"
+            "iget-object v0, v0, Lzs4;->i:Landroid/widget/FrameLayout;\n\n"
+            "    invoke-virtual {p0, v0}, Live;->setContentView(Landroid/view/View;)V\n\n"
             "    invoke-static {p0, v0}, Lorg/chromium/chrome/browser/coui/CouiDownloadAndArchiveEnhancer;->attachToDownloadActivity(Landroid/app/Activity;Landroid/view/View;)V",
             "DownloadActivity.s1",
         )
@@ -1397,48 +1397,48 @@ def apply_all_159_smali_hooks(smali_root: Path):
         t = _regex_sub_once(
             t,
             _ins_pat(
-                "iput-object p0, v1, Lnla;->a:Lula;",
-                "iget-object p0, p0, Lula;->O:Lorg/chromium/ui/listmenu/ListMenuButton;",
+                "iput-object p0, v1, Lpla;->a:Lwla;",
+                "iget-object p0, p0, Lwla;->O:Lorg/chromium/ui/listmenu/ListMenuButton;",
             ),
-            "iput-object p0, v1, Lnla;->a:Lula;\n\n"
+            "iput-object p0, v1, Lpla;->a:Lwla;\n\n"
             "    invoke-static {p0, v0}, Lorg/chromium/chrome/browser/coui/CouiDownloadAndArchiveEnhancer;->appendRefreshLinkMenuItem(Ljava/lang/Object;Ljava/lang/Object;)V\n\n"
-            "    iget-object p0, p0, Lula;->O:Lorg/chromium/ui/listmenu/ListMenuButton;",
+            "    iget-object p0, p0, Lwla;->O:Lorg/chromium/ui/listmenu/ListMenuButton;",
             "ula.b",
         )
         t = _regex_sub_once(
             t,
             _ins_pat(
                 "move-object v0, p2",
-                "check-cast v0, Lwm8;",
-                "iget-object v0, v0, Lwm8;->e:Lorg/chromium/components/offline_items_collection/OfflineItem;",
+                "check-cast v0, Lym8;",
+                "iget-object v0, v0, Lym8;->e:Lorg/chromium/components/offline_items_collection/OfflineItem;",
             ),
             "invoke-static {p0, p2}, Lorg/chromium/chrome/browser/coui/CouiDownloadAndArchiveEnhancer;->onDownloadItemBound(Ljava/lang/Object;Ljava/lang/Object;)V\n\n"
             "    move-object v0, p2\n\n"
-            "    check-cast v0, Lwm8;\n\n"
-            "    iget-object v0, v0, Lwm8;->e:Lorg/chromium/components/offline_items_collection/OfflineItem;",
+            "    check-cast v0, Lym8;\n\n"
+            "    iget-object v0, v0, Lym8;->e:Lorg/chromium/components/offline_items_collection/OfflineItem;",
             "ula.u",
         )
         return t
-    apply("dex1/ula.smali", patch_ula, "DownloadItemHolder")
+    apply("dex1/wla.smali", patch_ula, "DownloadItemHolder")
 
     # 42. Download item menu click handler (nla.a -> intercept "Refresh link" COUI dialog)
     def patch_nla(t):
         return _regex_sub_once(
             t,
             _ins_pat(
-                "iget-object p0, p0, Lnla;->a:Lula;",
-                "sget-object p1, Lsn8;->a:Lahc;",
+                "iget-object p0, p0, Lpla;->a:Lwla;",
+                "sget-object p1, Lun8;->a:Lchc;",
             ),
-            "iget-object p0, p0, Lnla;->a:Lula;\n\n"
+            "iget-object p0, p0, Lpla;->a:Lwla;\n\n"
             "    invoke-static {p0, p1, p2}, Lorg/chromium/chrome/browser/coui/CouiDownloadAndArchiveEnhancer;->onDownloadMenuItemClick(Ljava/lang/Object;Landroid/view/View;Ljava/lang/Object;)Z\n\n"
             "    move-result p1\n\n"
             "    if-eqz p1, :cond_ob_dl_orig\n\n"
             "    return-void\n\n"
             "    :cond_ob_dl_orig\n"
-            "    sget-object p1, Lsn8;->a:Lahc;",
+            "    sget-object p1, Lun8;->a:Lchc;",
             "nla.a",
         )
-    apply("dex1/nla.smali", patch_nla, "DownloadItemMenuClick")
+    apply("dex1/pla.smali", patch_nla, "DownloadItemMenuClick")
 
     # 43. DownloadLocationCustomView.onFinishInflate -> compact frosted COUI "Choose where to download" dialog
     def patch_dl_loc(t):
@@ -1457,7 +1457,7 @@ def apply_all_159_smali_hooks(smali_root: Path):
         )
     apply("dex1/org/chromium/chrome/browser/download/dialogs/DownloadLocationCustomView.smali", patch_dl_loc, "DownloadLocationDialog")
 
-    # 44. ViewDrawBlocker.blockViewDrawUntilReady (Lbdi;->a) -> eliminate artificial ~350ms AppLaunchDrawBlocker Frame-1 hold
+    # 44. ViewDrawBlocker.blockViewDrawUntilReady (Lddi;->a) -> eliminate artificial ~350ms AppLaunchDrawBlocker Frame-1 hold
     def patch_bdi(t):
         return _replace_method(
             t,
@@ -1468,7 +1468,7 @@ def apply_all_159_smali_hooks(smali_root: Path):
             ".end method",
             "ViewDrawBlocker.instantFirstDraw",
         )
-    apply("dex2/bdi.smali", patch_bdi, "AppLaunchDrawBlocker")
+    apply("dex2/ddi.smali", patch_bdi, "AppLaunchDrawBlocker")
 
     # 45. h1b.a -> COUI inverted top-slide floating flyout for Page Info (OplusScreenRecorder motion parity + Fluent icons)
     def patch_h1b(t):
@@ -1476,17 +1476,17 @@ def apply_all_159_smali_hooks(smali_root: Path):
             t,
             _ins_pat(
                 ":cond_4e",
-                "new-instance v1, Lg1b;",
+                "new-instance v1, Li1b;",
             ),
             ":cond_4e\n"
-            "    iget-object v1, p0, Lh1b;->c:Le1b;\n\n"
-            "    iget-object v2, p0, Lh1b;->b:Lorg/chromium/components/browser_ui/widget/FadingEdgeScrollView;\n\n"
+            "    iget-object v1, p0, Lj1b;->c:Lg1b;\n\n"
+            "    iget-object v2, p0, Lj1b;->b:Lorg/chromium/components/browser_ui/widget/FadingEdgeScrollView;\n\n"
             "    invoke-static {v1, v2, p1, v0}, Lorg/chromium/chrome/browser/coui/CouiBrowserUiEnhancer;->enhancePageInfoAnimator(Landroid/app/Dialog;Landroid/view/View;ZLandroid/animation/Animator;)Landroid/animation/Animator;\n\n"
             "    move-result-object v0\n\n"
-            "    new-instance v1, Lg1b;",
+            "    new-instance v1, Li1b;",
             "h1b.a.PageInfo",
         )
-    apply("dex2/h1b.smali", patch_h1b, "PageInfoDialog.CouiTopSlide")
+    apply("dex2/j1b.smali", patch_h1b, "PageInfoDialog.CouiTopSlide")
 
     # 46. fj9.b -> relocate MessageContainer to bottom strictly above bottom navigation bar
     def patch_fj9(t):
@@ -1494,16 +1494,16 @@ def apply_all_159_smali_hooks(smali_root: Path):
             t,
             _ins_pat(
                 "iput v1, v0, Landroid/view/ViewGroup$MarginLayoutParams;->topMargin:I",
-                "iget-object p0, p0, Lfj9;->r:Lorg/chromium/components/messages/MessageContainer;",
+                "iget-object p0, p0, Lhj9;->r:Lorg/chromium/components/messages/MessageContainer;",
                 "invoke-virtual {p0, v0}, Lorg/chromium/components/messages/MessageContainer;->setLayoutParams(Landroid/view/ViewGroup$LayoutParams;)V",
             ),
             "iput v1, v0, Landroid/view/ViewGroup$MarginLayoutParams;->topMargin:I\n\n"
-            "    iget-object p0, p0, Lfj9;->r:Lorg/chromium/components/messages/MessageContainer;\n\n"
+            "    iget-object p0, p0, Lhj9;->r:Lorg/chromium/components/messages/MessageContainer;\n\n"
             "    invoke-static {p0, v0}, Lorg/chromium/chrome/browser/coui/CouiBrowserUiEnhancer;->positionSonnerMessageContainer(Landroid/view/View;Landroid/view/ViewGroup$LayoutParams;)V\n\n"
             "    invoke-virtual {p0, v0}, Lorg/chromium/components/messages/MessageContainer;->setLayoutParams(Landroid/view/ViewGroup$LayoutParams;)V",
             "fj9.b.BottomAnchor",
         )
-    apply("dex2/fj9.smali", patch_fj9, "MessageContainerCoordinator.Bottom")
+    apply("dex2/hj9.smali", patch_fj9, "MessageContainerCoordinator.Bottom")
 
     # 47. MessageContainer.a / c -> attach & release Sonner COUI glass toast blur cleanly
     def patch_msg_container(t):
@@ -1554,44 +1554,44 @@ def apply_all_159_smali_hooks(smali_root: Path):
             "di9.d.end",
         )
         return t
-    apply("dex2/di9.smali", patch_di9, "MessageBannerViewBinder.SonnerGlass")
+    apply("dex2/fi9.smali", patch_di9, "MessageBannerViewBinder.SonnerGlass")
 
     # 49. dla.b(Z) (OfflineIndicatorController.onConnectivityChanged): a Sonner toast above the navigation bar instead of
     #     the status indicator, which lies under the status bar. The first "online" after a start stays unreported.
     def patch_dla(t):
         return _regex_sub_once(
             t,
-            r"(    :cond_21\n(?:\s*\.line \d+\n|\s*\n)*    iput-boolean v4, p0, Ldla;->o:Z\n)[\s\S]*?(    :goto_73\n)",
-            r"\1\n    iget-object v0, p0, Ldla;->a:Ltg2;\n\n"
+            r"(    :cond_21\n(?:\s*\.line \d+\n|\s*\n)*    iput-boolean v4, p0, Lfla;->o:Z\n)[\s\S]*?(    :goto_73\n)",
+            r"\1\n    iget-object v0, p0, Lfla;->a:Lsg2;\n\n"
             r"    invoke-static {v0, p1}, Lorg/chromium/chrome/browser/coui/ObreezeConnectivityToast;->show(Landroid/app/Activity;Z)V\n\n\2",
             "dla.b",
         )
-    apply("dex1/dla.smali", patch_dla, "OfflineIndicator.SonnerToast")
+    apply("dex1/fla.smali", patch_dla, "OfflineIndicator.SonnerToast")
     # Chromium waits 10 s before it reports a change, and 5 s after its start; 2 s still hide a Wi-Fi/mobile handover.
-    apply("dex1/ala.smali", lambda t: _regex_sub_once(
-        t, r"iget-short v1, v0, Lala;->r:S", "const/16 v1, 0x7d0", "ala.b"), "OfflineDetector.StableTime")
-    apply("dex1/bla.smali", lambda t: _regex_sub_once(
+    apply("dex1/cla.smali", lambda t: _regex_sub_once(
+        t, r"iget-short v1, v0, Lcla;->r:S", "const/16 v1, 0x7d0", "ala.b"), "OfflineDetector.StableTime")
+    apply("dex1/dla.smali", lambda t: _regex_sub_once(
         t, r"const-wide/16 v4, 0x1388", "const-wide/16 v4, 0x7d0", "bla.onResult"), "OfflineIndicator.StartTime")
 
     # 50. rt4.b (DownloadNotificationFactory.buildNotification): Magic Capsule data on running downloads
     def patch_rt4(t):
         return _regex_sub_once(
             t,
-            r"(    :goto_303\n(?:\s*\.line \d+\n|\s*\n)*    invoke-virtual \{v8\}, Lim2;->d\(\)Landroid/app/Notification;\n"
+            r"(    :goto_303\n(?:\s*\.line \d+\n|\s*\n)*    invoke-virtual \{v8\}, Lhm2;->d\(\)Landroid/app/Notification;\n"
             r"(?:\s*\.line \d+\n|\s*\n)*    move-result-object )v7\n",
             r"\1v0\n\n    move-object/from16 v1, p0\n\n    move/from16 v2, p1\n\n"
             r"    invoke-static {v0, v1, v2}, Lorg/chromium/chrome/browser/coui/ObreezeDownloadCapsule;->"
             r"decorate(Landroid/app/Notification;Landroid/content/Context;I)Landroid/app/Notification;\n\n    move-result-object v7\n",
             "rt4.b",
         )
-    apply("dex1/rt4.smali", patch_rt4, "DownloadNotification.MagicCapsule")
+    apply("dex1/tt4.smali", patch_rt4, "DownloadNotification.MagicCapsule")
 
     print(f"  [SMALI] Applied {hooks_applied} hook groups cleanly.")
 
 
 def fix_tmg_hook(smali_root: Path):
     """Preserve Context across Lap1.c() in tmg.run() using an extra register."""
-    p = smali_root / "dex1/tmg.smali"
+    p = smali_root / "dex1/vmg.smali"
     t = p.read_text(encoding="utf-8")
     # Undo previous tmg patch if present and apply clean register-safe patch
     # Better: let's bump .registers 16 -> 17 (wait: p0 becomes v16, still fine with iget-object/move-object!)
@@ -1632,61 +1632,61 @@ def compile_coui_dex(work_tmp: Path) -> Path:
 DEX_LIBS_DIR = TOOLS_BIN.parent / "dex"
 
 DEX1_HOOK_CLASSES = [
-    "Lrz4;",
-    "Lli2;",
+    "Ltz4;",
+    "Lki2;",
     "Lorg/chromium/chrome/browser/ChromeTabbedActivity;",
     "Lorg/chromium/chrome/browser/settings/SettingsActivity;",
     "Lorg/chromium/chrome/browser/about_settings/AboutChromeSettings;",
     "Lorg/chromium/chrome/browser/settings/MultiColumnSettings;",
-    "Lp7c;",
-    "Lbue;",
-    "Lpb6;",
-    "Lwri;",
-    "Lrae;",
+    "Lr7c;",
+    "Ldue;",
+    "Lrb6;",
+    "Lasi;",
+    "Ltae;",
     "Lorg/chromium/chrome/browser/omnibox/LocationBarLayout;",
     "Lorg/chromium/chrome/browser/omnibox/UrlBarApi26;",
-    "Lioa;",
-    "Law1;",
-    "Lgpf;",
+    "Lkoa;",
+    "Lzv1;",
+    "Lipf;",
     "Lorg/chromium/chrome/browser/tab_ui/TabContentManager;",
-    "Ltmg;",
-    "Lldg;",
+    "Lvmg;",
+    "Lndg;",
     "Landroidx/appcompat/widget/SwitchCompat;",
     "Lcom/google/android/material/slider/Slider;",
     "Lorg/chromium/chrome/browser/contextmenu/ContextMenuListView;",
     "Lyf3;",
     "Lvf3;",
     "Lorg/chromium/base/CommandLine;",
-    "Lpd0;",
+    "Lod0;",
     "Lorg/chromium/chrome/browser/app/download/home/DownloadActivity;",
-    "Lula;",
-    "Lnla;",
+    "Lwla;",
+    "Lpla;",
     "Lorg/chromium/chrome/browser/download/dialogs/DownloadLocationCustomView;",
+    "Lfla;",
+    "Lcla;",
     "Ldla;",
-    "Lala;",
-    "Lbla;",
-    "Lrt4;",
+    "Ltt4;",
 ]
 
 DEX2_HOOK_CLASSES = [
     "Lorg/chromium/content_public/browser/LoadUrlParams;",
-    "Lbwe;",
+    "Ldwe;",
+    "Luc3;",
     "Lvc3;",
-    "Lwc3;",
     "Lorg/chromium/chrome/browser/toolbar/top/ToolbarPhone;",
     "Lorg/chromium/chrome/browser/toolbar/top/ToolbarControlContainer;",
-    "Ltih;",
-    "Ld25;",
-    "Ll25;",
-    "Lz6f;",
+    "Lvih;",
+    "Lf25;",
+    "Ln25;",
+    "Lb7f;",
     "Lorg/chromium/content/browser/GestureListenerManagerImpl;",
-    "Lki5;",
-    "Lbi5;",
-    "Lbdi;",
-    "Lh1b;",
-    "Lfj9;",
+    "Lmi5;",
+    "Ldi5;",
+    "Lddi;",
+    "Lj1b;",
+    "Lhj9;",
     "Lorg/chromium/components/messages/MessageContainer;",
-    "Ldi9;",
+    "Lfi9;",
 ]
 
 

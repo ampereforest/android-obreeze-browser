@@ -1402,7 +1402,7 @@ public final class CouiDownloadAndArchiveEnhancer {
         if (holder == null || modelList == null) return;
         try {
             ClassLoader cl = holder.getClass().getClassLoader();
-            Class<?> bn8Cls = Class.forName("bn8", false, cl);
+            Class<?> bn8Cls = Class.forName("dn8", false, cl);
             Object builder = bn8Cls.getDeclaredConstructor().newInstance();
             Field fs = bn8Cls.getDeclaredField("s"); // CharSequence title
             fs.setAccessible(true);
@@ -1431,7 +1431,7 @@ public final class CouiDownloadAndArchiveEnhancer {
         if (holder == null || propertyModel == null) return false;
         try {
             ClassLoader cl = propertyModel.getClass().getClassLoader();
-            Class<?> sn8Cls = Class.forName("sn8", false, cl);
+            Class<?> sn8Cls = Class.forName("un8", false, cl);
             // Check string title key (Lsn8;->b)
             Field fb = sn8Cls.getDeclaredField("b");
             fb.setAccessible(true);

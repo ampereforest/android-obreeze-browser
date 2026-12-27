@@ -28,6 +28,7 @@ final class LiquidNavPill implements Choreographer.FrameCallback {
         String label(int index);
         void onHover();
         void onChosen(int index);
+        void onBarShift();
     }
 
     private static final int TABS = 3;
@@ -39,10 +40,10 @@ final class LiquidNavPill implements Choreographer.FrameCallback {
     private static final float LABEL_BASELINE_DP = 41.4f;
     private static final float TABS_INSET_DP = 9f;
     private static final float LENS_INSET_DP = 3f;
-    private static final float LENS_GROWTH_DP = 22f;
-    private static final float ICON_GROWTH = 0.2f;
-    private static final float NUDGE_DP = 7f;
-    private static final float SHADOW_DP = 14f;
+    private static final float LENS_GROWTH_DP = 16f;
+    private static final float ICON_GROWTH = 0.12f;
+    private static final float NUDGE_DP = 5f;
+    private static final float SHADOW_DP = 12f;
     private static final long HOLD_MS = 90;
     /** The lens stays glass until it is this close to its tab, in tabs. */
     private static final float ARRIVED = 0.05f;
@@ -69,14 +70,14 @@ final class LiquidNavPill implements Choreographer.FrameCallback {
             + "half4 main(float2 at) {\n"
             + "    float2 p = at - center;\n"
             + "    float sd = capsule(p);\n"
-            + "    float shade = max(capsule(p - float2(0.0, 3.0 * dp)), 0.0) / (5.0 * dp);\n"
-            + "    half4 shadow = half4(0.0, 0.0, 0.0, half(press * 0.16 * exp(-shade * shade)));\n"
+            + "    float shade = max(capsule(p - float2(0.0, 2.5 * dp)), 0.0) / (5.0 * dp);\n"
+            + "    half4 shadow = half4(0.0, 0.0, 0.0, half(press * 0.12 * exp(-shade * shade)));\n"
             + "    float cover = clamp(0.5 - sd, 0.0, 1.0);\n"
             + "    if (cover <= 0.0) return shadow;\n"
             + "    float x = clamp(1.0 + min(sd, 0.0) / max(depth, 0.001), 0.0, 1.0);\n"
             + "    float2 normal = outward(p);\n"
             + "    float2 shift = -normal * (1.0 - sqrt(1.0 - x * x)) * bend;\n"
-            + "    float2 fringe = shift * 0.3 * (p.x * p.y) / (halfSize.x * halfSize.y);\n"
+            + "    float2 fringe = shift * 0.06 * (p.x * p.y) / (halfSize.x * halfSize.y);\n"
             + "    half4 mid = content.eval(at + shift);\n"
             + "    half4 color = mid;\n"
             + "    if (x > 0.0) {\n"
@@ -84,14 +85,14 @@ final class LiquidNavPill implements Choreographer.FrameCallback {
             + "        half4 cold = content.eval(at + shift - fringe);\n"
             + "        color = half4(warm.r, mid.g, cold.b, max(mid.a, max(warm.a, cold.a)));\n"
             + "    }\n"
-            + "    half glass = half(press * (dark > 0.5 ? 0.10 : 0.30));\n"
+            + "    half glass = half(press * (dark > 0.5 ? 0.14 : 0.34));\n"
             + "    color += half4(glass) * (1.0 - color.a);\n"
             + "    half tint = rest.a * half(1.0 - press);\n"
             + "    color = half4(rest.rgb * tint, tint) + color * (1.0 - tint);\n"
             + "    float edge = -sd / dp;\n"
             + "    float light = pow(abs(dot(normal, float2(0.5, 0.866))), 1.5);\n"
-            + "    half rim = half(press * (dark > 0.5 ? 0.45 : 0.9) * light * (1.0 - smoothstep(0.4, 1.6, edge)));\n"
-            + "    half inner = half(press * 0.10 * exp(-edge * edge / 18.0));\n"
+            + "    half rim = half(press * (dark > 0.5 ? 0.55 : 0.92) * light * (1.0 - smoothstep(0.4, 1.5, edge)));\n"
+            + "    half inner = half(press * 0.05 * exp(-edge * edge / 16.0));\n"
             + "    color.rgb *= 1.0 - inner;\n"
             + "    color = half4(rim) + color * (1.0 - rim);\n"
             + "    return mix(shadow, color, half(cover));\n"
@@ -133,6 +134,7 @@ final class LiquidNavPill implements Choreographer.FrameCallback {
     private final Spring width = new Spring(250f, 0.6f, 0f);
     private final Spring height = new Spring(250f, 0.7f, 0f);
     private final Spring flow = new Spring(300f, 0.5f, 0f);
+    private final Spring barShift = new Spring(260f, 0.72f, 0f);
     private final Spring[] springs;
     private final Paint fill = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint hairline = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -167,7 +169,7 @@ final class LiquidNavPill implements Choreographer.FrameCallback {
         dp = view.getResources().getDisplayMetrics().density;
         slop = ViewConfiguration.get(view.getContext()).getScaledTouchSlop();
         position = new Spring(1000f, 1f, selected);
-        springs = new Spring[] {position, press, width, height, flow};
+        springs = new Spring[] {position, press, width, height, flow, barShift};
         icon.setTextAlign(Paint.Align.CENTER);
         icon.setTextSize(LABEL_DP * dp);
         icon.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
@@ -205,10 +207,14 @@ final class LiquidNavPill implements Choreographer.FrameCallback {
         running = false;
         held = false;
         position.target = selected;
-        press.target = width.target = height.target = flow.target = 0f;
+        press.target = width.target = height.target = flow.target = barShift.target = 0f;
         for (Spring spring : springs) {
             spring.value = spring.target;
             spring.speed = 0f;
+        }
+        if (view.getTranslationX() != 0f) {
+            view.setTranslationX(0f);
+            host.onBarShift();
         }
     }
 
@@ -246,7 +252,15 @@ final class LiquidNavPill implements Choreographer.FrameCallback {
     }
 
     private void follow(float x) {
-        position.target = tabAt(x);
+        float minTab = searchWidth < 0.5f ? 1f : 0f;
+        float maxTab = TABS - 1;
+        float rawTab = 1f + (x - center(1)) / Math.max(1f, tabWidth());
+        float clampedTab = clamp(rawTab, minTab, maxTab);
+        float midTab = (minTab + maxTab) * 0.5f;
+        float overscroll = rawTab - clampedTab;
+        // Subtle 1:1 Phone-app underlying pill horizontal follow + gentle edge rubber-band during hold/drag
+        barShift.target = clamp(((clampedTab - midTab) * 3.8f + overscroll * 6.5f) * dp, -7.5f * dp, 7.5f * dp);
+        position.target = clampedTab;
         int tab = Math.round(position.target);
         if (tab != hovered) {
             hovered = tab;
@@ -264,6 +278,7 @@ final class LiquidNavPill implements Choreographer.FrameCallback {
         view.removeCallbacks(hold);
         held = false;
         selected = tab;
+        barShift.target = 0f;
         press();
         position.target = tab;
         releasing = true;
@@ -298,6 +313,11 @@ final class LiquidNavPill implements Choreographer.FrameCallback {
         }
         boolean settled = !held && !releasing;
         for (Spring spring : springs) settled &= spring.settle();
+        float nextTx = settled ? 0f : barShift.value;
+        if (Math.abs(view.getTranslationX() - nextTx) > 0.1f) {
+            view.setTranslationX(nextTx);
+            host.onBarShift();
+        }
         view.invalidate();
         running = !settled;
         if (running) Choreographer.getInstance().postFrameCallback(this);
@@ -342,8 +362,8 @@ final class LiquidNavPill implements Choreographer.FrameCallback {
         glass.setPosition(left, top, (int) Math.ceil(lens.right + margin), (int) Math.ceil(lens.bottom + margin));
         shader.setFloatUniform("center", lens.centerX() - left, lens.centerY() - top);
         shader.setFloatUniform("halfSize", lens.width() / 2, lens.height() / 2);
-        shader.setFloatUniform("depth", 11f * dp * progress);
-        shader.setFloatUniform("bend", 11f * dp * progress);
+        shader.setFloatUniform("depth", 7.5f * dp * progress);
+        shader.setFloatUniform("bend", 3.8f * dp * progress);
         shader.setFloatUniform("press", progress);
         shader.setFloatUniform("dp", dp);
         shader.setFloatUniform("dark", dark ? 1f : 0f);
