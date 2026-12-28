@@ -11545,7 +11545,12 @@ public final class CouiBrowserUiEnhancer {
                     SlotLayer sl = arr[slot];
 
                     float effAlpha = computeEffectiveAlpha(target);
-                    boolean targetVisible = (target != null && target.isShown()
+                    // Over the full-page search blur these glass shapes need no blur of their own. SurfaceFlinger on
+                    // MagicOS blurs at most five layers and drops the lowest one, the page's, when there are more.
+                    boolean coveredByBackdrop = slotViews[SLOT_OMNIBOX_BACKDROP] != null
+                            && (slot == SLOT_LEFT || slot == SLOT_CENTER || slot == SLOT_RIGHT
+                                    || slot == SLOT_EXTENSION || slot == SLOT_LOCATION_CAPSULE);
+                    boolean targetVisible = (!coveredByBackdrop && target != null && target.isShown()
                             && effAlpha > 0.03f
                             && target.getWidth() > 0 && target.getHeight() > 0);
                     if (!targetVisible) {
