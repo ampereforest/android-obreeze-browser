@@ -696,7 +696,13 @@ public final class CouiBrowserUiEnhancer {
      */
     public static void onEdgeToEdgePadding(View base, int l, int t, int r, int b) {
         int top = t;
+        int bottom = b;
         try {
+            // The page, not a bar-coloured strip, belongs behind the gesture handle: drop the navigation bar
+            // inset. A larger inset is the keyboard's and stays. The floating nav bar pads itself.
+            if (b > 0 && base != null && isTabbedBrowser(base.getContext()) && b <= navigationBarInset(base)) {
+                bottom = 0;
+            }
             if (t > 0 && base != null && isTabbedBrowser(base.getContext())) {
                 if (sTopInsetPx != t) {
                     int sys = systemStatusBarHeight(base.getContext());
@@ -710,7 +716,15 @@ public final class CouiBrowserUiEnhancer {
                 }
             }
         } catch (Throwable ignored) {}
-        if (base != null) base.setPadding(l, top, r, b);
+        if (base != null) base.setPadding(l, top, r, bottom);
+    }
+
+    private static int navigationBarInset(View view) {
+        WindowInsets insets = view.getRootWindowInsets();
+        if (insets == null) return 0;
+        return Build.VERSION.SDK_INT >= 30
+                ? insets.getInsets(WindowInsets.Type.navigationBars()).bottom
+                : insets.getStableInsetBottom();
     }
 
     /** Smali hook added to ToolbarControlContainer.k() (top controls height). */
@@ -725,19 +739,49 @@ public final class CouiBrowserUiEnhancer {
         }
     }
 
-    /** Makes EdgeToEdgeBaseLayout's status bar paint (field C) transparent for the tabbed browser. */
-    private static void clearEdgeToEdgeStatusBarPaint(Activity activity) {
+    /** EdgeToEdgeBaseLayout's paints: status bar, navigation bar, its divider, display cutout. */
+    private static final String[] EDGE_PAINT_FIELDS = {"C", "D", "E", "F"};
+    private static Field[] sEdgePaintFields;
+
+    /** Makes every system bar paint of EdgeToEdgeBaseLayout transparent for the tabbed browser. */
+    private static void clearEdgeToEdgePaints(Activity activity) {
         try {
             View e2e = activity.findViewById(ID_EDGE_TO_EDGE_BASE);
             if (e2e == null) return;
-            Field f = e2e.getClass().getDeclaredField("C");
-            f.setAccessible(true);
-            Object p = f.get(e2e);
-            if (p instanceof Paint && ((Paint) p).getColor() != Color.TRANSPARENT) {
-                ((Paint) p).setColor(Color.TRANSPARENT);
-                e2e.invalidate();
+            if (sEdgePaintFields == null) {
+                Field[] fields = new Field[EDGE_PAINT_FIELDS.length];
+                for (int i = 0; i < fields.length; i++) {
+                    fields[i] = e2e.getClass().getDeclaredField(EDGE_PAINT_FIELDS[i]);
+                    fields[i].setAccessible(true);
+                }
+                sEdgePaintFields = fields;
             }
+            boolean changed = false;
+            for (Field field : sEdgePaintFields) {
+                Object paint = field.get(e2e);
+                if (paint instanceof Paint && ((Paint) paint).getColor() != Color.TRANSPARENT) {
+                    ((Paint) paint).setColor(Color.TRANSPARENT);
+                    changed = true;
+                }
+            }
+            if (changed) e2e.invalidate();
         } catch (Throwable ignored) {}
+    }
+
+    /** Smali hook (iwi.a and iwi.b): the tabbed browser never fills the navigation bar or its divider. */
+    public static int overrideNavigationBarColor(Window window, int color) {
+        try {
+            if (window != null && isTabbedBrowser(window.getContext())) return Color.TRANSPARENT;
+        } catch (Throwable ignored) {}
+        return color;
+    }
+
+    /** Smali hook (n25.l): no contrast scrim behind the gesture handle of the tabbed browser. */
+    public static boolean overrideNavigationBarContrast(Window window, boolean enforced) {
+        try {
+            if (window != null && isTabbedBrowser(window.getContext())) return false;
+        } catch (Throwable ignored) {}
+        return enforced;
     }
 
     // =========================================================================
@@ -770,7 +814,7 @@ public final class CouiBrowserUiEnhancer {
     public static int overrideStatusBarColor(Activity activity, int color) {
         try {
             if (activity != null && isTabbedBrowser(activity)) {
-                clearEdgeToEdgeStatusBarPaint(activity);
+                clearEdgeToEdgePaints(activity);
                 return isDarkMode(activity) ? 0xFF101012 : 0xFFECEDF0;
             }
         } catch (Throwable ignored) {}
@@ -3780,7 +3824,7 @@ public final class CouiBrowserUiEnhancer {
         if (w.getStatusBarColor() != Color.TRANSPARENT) {
             w.setStatusBarColor(Color.TRANSPARENT);
         }
-        clearEdgeToEdgeStatusBarPaint(activity);
+        clearEdgeToEdgePaints(activity);
         if (Build.VERSION.SDK_INT >= 30) {
             WindowInsetsController wic = w.getInsetsController();
             if (wic != null) {
@@ -3866,7 +3910,7 @@ public final class CouiBrowserUiEnhancer {
                 if (Build.VERSION.SDK_INT >= 29) {
                     w.setStatusBarContrastEnforced(false);
                 }
-                clearEdgeToEdgeStatusBarPaint(activity);
+                clearEdgeToEdgePaints(activity);
                 if (Build.VERSION.SDK_INT >= 30) {
                     WindowInsetsController wic = w.getInsetsController();
                     if (wic != null) {
@@ -4147,7 +4191,9 @@ public final class CouiBrowserUiEnhancer {
             }
 
             View urlBar = root.findViewById(ID_URL_BAR);
-            boolean focused = (urlBar != null && urlBar.hasFocus());
+            boolean focused = (urlBar != null && urlBar.hasFocus())
+                    || areSuggestionsShown(root.findViewById(ID_OMNIBOX_SUGGESTIONS_CONTAINER),
+                            root.findViewById(ID_OMNIBOX_SUGGESTIONS_DROPDOWN));
             boolean glassHeaderActive = realBlur && !inTabSwitcher && !isFullscreen;
 
             // Round 12: Enforce status bar icon contrast (fixes white icons on keybox.tryigit.dev),
@@ -4734,6 +4780,12 @@ public final class CouiBrowserUiEnhancer {
      */
     private static final String OMNIBOX_CARD_TAG = "coui_omnibox_glass_card";
     private static final String OMNIBOX_SCRIM_TAG = "coui_omnibox_glass_scrim";
+
+    /** True while the suggestions are on screen. They outlive the keyboard and, with it, the focus of url_bar. */
+    private static boolean areSuggestionsShown(View container, View dropdown) {
+        return (container != null && container.isShown() && container.getHeight() > 0)
+                || (dropdown != null && dropdown.isShown() && dropdown.getHeight() > 0);
+    }
 
     static void dismissOmniboxFocus(Activity activity, View root) {
         if (activity == null) return;
@@ -12002,6 +12054,7 @@ public final class CouiBrowserUiEnhancer {
         private View cachedControlContainer;
         private View cachedTabHolder;
         private TextView cachedUrlBar;
+        private View cachedSuggestions;
         private long lastToolbarSyncMs = 0L;
         private long lastUserInteractionMs = SystemClock.uptimeMillis();
         private long lastVideoCheckMs = 0L;
@@ -12948,6 +13001,17 @@ public final class CouiBrowserUiEnhancer {
             }
         };
 
+        /** url_bar has the focus, or it lost it with the keyboard while the suggestions stay open. */
+        private boolean isSearchOpen(View decor) {
+            boolean focused = cachedUrlBar != null && cachedUrlBar.hasFocus();
+            if (cachedSuggestions != null && !cachedSuggestions.isAttachedToWindow()) cachedSuggestions = null;
+            // The container is inflated by the first search, so there is nothing to look for before it.
+            if (focused && cachedSuggestions == null) {
+                cachedSuggestions = decor.findViewById(ID_OMNIBOX_SUGGESTIONS_CONTAINER);
+            }
+            return focused || areSuggestionsShown(cachedSuggestions, null);
+        }
+
         private boolean shouldForceShowBars(View decor) {
             if (decor == null) return true;
             if (flyoutOverlay != null && flyoutOverlay.isOpen()) return true;
@@ -12962,6 +13026,7 @@ public final class CouiBrowserUiEnhancer {
             View urlBar = (cachedUrlBar != null && cachedUrlBar.isAttachedToWindow())
                     ? cachedUrlBar : decor.findViewById(ID_URL_BAR);
             if (urlBar != null && urlBar.hasFocus()) return true;
+            if (areSuggestionsShown(cachedSuggestions, null)) return true;
             View ntp = decor.findViewById(ID_NTP_CONTENT);
             if (ntp != null && ntp.isShown()) return true;
             return false;
@@ -13466,7 +13531,7 @@ public final class CouiBrowserUiEnhancer {
                                 }
                                 boolean ntpWpNow = styleNtpColors(activity, decor, isDark);
                                 if (cachedControlContainer != null) {
-                                    boolean urlFocNow = (cachedUrlBar != null && cachedUrlBar.hasFocus());
+                                    boolean urlFocNow = isSearchOpen(decor);
                                     float wantCcA = (ntpWpNow && !lastFullscreenState && !urlFocNow) ? 0f : 1f;
                                     if (cachedControlContainer.getAlpha() != wantCcA) {
                                         cachedControlContainer.setAlpha(wantCcA);
@@ -13524,7 +13589,7 @@ public final class CouiBrowserUiEnhancer {
                             }
                             boolean ntpWpNow = styleNtpColors(activity, decor, isDark);
                             if (cachedControlContainer != null) {
-                                boolean urlFocNow = (cachedUrlBar != null && cachedUrlBar.hasFocus());
+                                boolean urlFocNow = isSearchOpen(decor);
                                 float wantCcA = (ntpWpNow && !lastFullscreenState && !urlFocNow) ? 0f : 1f;
                                 if (cachedControlContainer.getAlpha() != wantCcA) {
                                     cachedControlContainer.setAlpha(wantCcA);
@@ -13556,7 +13621,7 @@ public final class CouiBrowserUiEnhancer {
                         // (eliminates 1-frame white flash on direct Webpage -> Home transitions!)
                         boolean ntpWpNow = styleNtpColors(activity, decor, isDark);
                         if (cachedControlContainer != null) {
-                            boolean urlFocNow = (cachedUrlBar != null && cachedUrlBar.hasFocus());
+                            boolean urlFocNow = isSearchOpen(decor);
                             float wantCcA = (ntpWpNow && !lastFullscreenState && !urlFocNow) ? 0f : 1f;
                             if (cachedControlContainer.getAlpha() != wantCcA) {
                                 cachedControlContainer.setAlpha(wantCcA);
@@ -13587,7 +13652,8 @@ public final class CouiBrowserUiEnhancer {
                         stateChanged = true;
                     }
 
-                    boolean urlFocused = (cachedUrlBar != null && cachedUrlBar.hasFocus());
+                    // Search mode lasts until its suggestions are gone, not until the keyboard is.
+                    boolean urlFocused = isSearchOpen(decor);
                     if (urlFocused != lastUrlFocused) {
                         lastUrlFocused = urlFocused;
                         if (urlFocused) lastUserInteractionMs = now;

@@ -901,6 +901,29 @@ def apply_all_159_smali_hooks(smali_root: Path):
         "l25.m",
     ), "EdgeToEdgeSystemBarColorHelper")
 
+    # 22b. The same helper's navigation bar half (n25.l) and the window behind it (iwi): never filled, no scrim
+    apply("dex2/n25.smali", lambda t: _regex_sub_once(
+        t,
+        _ins_pat("invoke-virtual {v0, v1}, Landroid/view/Window;->setNavigationBarContrastEnforced(Z)V"),
+        "invoke-static {v0, v1}, Lorg/chromium/chrome/browser/coui/CouiBrowserUiEnhancer;->overrideNavigationBarContrast(Landroid/view/Window;Z)Z\n\n"
+        "    move-result v1\n\n"
+        "    invoke-virtual {v0, v1}, Landroid/view/Window;->setNavigationBarContrastEnforced(Z)V",
+        "n25.l",
+    ), "EdgeToEdgeSystemBarColorHelper.nav")
+
+    def patch_window_nav_colors(t):
+        for setter in ("setNavigationBarColor", "setNavigationBarDividerColor"):
+            t = _regex_sub_once(
+                t,
+                _ins_pat(f"invoke-virtual {{v0, p0}}, Landroid/view/Window;->{setter}(I)V"),
+                "invoke-static {v0, p0}, Lorg/chromium/chrome/browser/coui/CouiBrowserUiEnhancer;->overrideNavigationBarColor(Landroid/view/Window;I)I\n\n"
+                "    move-result p0\n\n"
+                f"    invoke-virtual {{v0, p0}}, Landroid/view/Window;->{setter}(I)V",
+                f"iwi.{setter}",
+            )
+        return t
+    apply("dex2/iwi.smali", patch_window_nav_colors, "WindowSystemBarColorHelper")
+
     # 23. StatusBarColorController (z6f.i) -> overrideStatusBarColor
     apply("dex2/b7f.smali", lambda t: _regex_sub_once(
         t,
@@ -1678,6 +1701,7 @@ DEX2_HOOK_CLASSES = [
     "Lvih;",
     "Lf25;",
     "Ln25;",
+    "Liwi;",
     "Lb7f;",
     "Lorg/chromium/content/browser/GestureListenerManagerImpl;",
     "Lmi5;",
