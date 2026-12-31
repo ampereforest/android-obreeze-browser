@@ -12166,6 +12166,65 @@ public final class CouiBrowserUiEnhancer {
             }
         }
         private View activeBackdropSource = null;
+
+        // The New Tab Page is drawn in the window of the search itself, and SurfaceFlinger can only blur what lies
+        // behind a window. So search mode blurs that page with a RenderEffect; nothing runs once the blur stands still.
+        private static final float NTP_SEARCH_BLUR_DP = 16f;
+        private static final long NTP_SEARCH_BLUR_MS = 180L;
+        private View ntpBlurView = null;
+        private float ntpBlurShare = 0f;
+        private boolean ntpBlurWanted = false;
+        private ValueAnimator ntpBlurAnimator = null;
+
+        /** The New Tab Page alone: the largest view around it that holds neither the address bar nor the suggestions. */
+        private static View findNtpPageOnly(View decor) {
+            View page = decor.findViewById(ID_NTP_CONTENT);
+            View bar = decor.findViewById(ID_CONTROL_CONTAINER);
+            if (page == null || bar == null) return null;
+            while (page.getParent() instanceof View && !isAncestorOf((View) page.getParent(), bar)) {
+                page = (View) page.getParent();
+            }
+            return page;
+        }
+
+        /** Blurs the page while the search is open over it, and clears it again when the search or the page is gone. */
+        private void syncNtpSearchBlur(View page) {
+            if (Build.VERSION.SDK_INT < 31) return;
+            if (page != null && page != ntpBlurView) {
+                clearNtpSearchBlur();
+                ntpBlurView = page;
+            }
+            boolean wanted = page != null;
+            if (wanted == ntpBlurWanted) return;
+            ntpBlurWanted = wanted;
+            if (ntpBlurAnimator != null) ntpBlurAnimator.cancel();
+            ntpBlurAnimator = ValueAnimator.ofFloat(ntpBlurShare, wanted ? 1f : 0f);
+            ntpBlurAnimator.setDuration(NTP_SEARCH_BLUR_MS);
+            ntpBlurAnimator.addUpdateListener(new ValueAnimator.AnimatorUpdateListener() {
+                @Override
+                public void onAnimationUpdate(ValueAnimator animation) {
+                    applyNtpSearchBlur((Float) animation.getAnimatedValue());
+                }
+            });
+            ntpBlurAnimator.start();
+        }
+
+        private void applyNtpSearchBlur(float share) {
+            ntpBlurShare = share;
+            View page = ntpBlurView;
+            if (page == null) return;
+            float radius = dpF(getContext(), NTP_SEARCH_BLUR_DP) * share;
+            page.setRenderEffect(radius < 0.5f ? null
+                    : RenderEffect.createBlurEffect(radius, radius, Shader.TileMode.CLAMP));
+        }
+
+        private void clearNtpSearchBlur() {
+            if (ntpBlurAnimator != null) ntpBlurAnimator.cancel();
+            ntpBlurAnimator = null;
+            applyNtpSearchBlur(0f);
+            ntpBlurView = null;
+            ntpBlurWanted = false;
+        }
         private boolean isRecordingViewBackdrop = false;
         private boolean viewBackdropValid = false;
         private boolean viewBackdropDirty = true;
@@ -13783,6 +13842,8 @@ public final class CouiBrowserUiEnhancer {
                         blurController.setSlot(SurfaceViewBlurController.SLOT_OMNIBOX_CARD, null, 0f, 0);
                     }
 
+                    syncNtpSearchBlur(urlFocused && inNtp && !isFullscreen ? findNtpPageOnly(decor) : null);
+
                     if (barsHiddenByScroll && shouldForceShowBars(decor)) {
                         setBarsHiddenByScroll(false);
                     }
@@ -14022,6 +14083,7 @@ public final class CouiBrowserUiEnhancer {
 
         @Override
         protected void onDetachedFromWindow() {
+            clearNtpSearchBlur();
             if (leftMorphAnimRunning) {
                 leftMorphAnimRunning = false;
                 Choreographer.getInstance().removeFrameCallback(leftMorphTick);
